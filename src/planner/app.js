@@ -1,0 +1,794 @@
+// Chopper: the kitchen planner. Plain DOM and SVG; React only draws the Nassau header around it.
+import { CATALOG, CAT, STYLE_OPTIONS, DEFAULT_STYLE } from './catalog.js';
+import { R, setRoom, compileRoom, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, areaOf, isSimple, newProject, emptyVariant } from './room.js';
+import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats } from './core.js';
+import { MARKUP } from './markup.js';
+import * as store from '../lib/storage.ts';
+import { onAuth, currentUser, signIn, authState } from '../lib/auth.ts';
+
+// ---------- Tillstånd ----------
+export const $ = id => document.getElementById(id);
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+let seq = 1;
+const withIds = items => items.map(i => ({...i, id: 'i' + (seq++)}));
+const stripIds = items => items.map(({id, ...r}) => r);
+export let V = null;       // aktuell variant
+let P = null;              // aktuellt kök: {id, where, name, room, variants, dirty}
+let sel = null;            // markerat objekt-id
+let rsel = null;           // markerat i rumsläget: {type:'edge', i} | {type:'hole', id}
+let undoStack = [], redoStack = [];
+let checks = {list: [], marks: [], tri: null, runs: []};
+let view = {x: 0, y: 0, w: 100, h: 100};
+let mode = '2d';
+const ui = {showUpper: true, showTri: true};
+let svg = null;
+
+function useRoom() { setRoom(compileRoom(P.room)); }
+function loadVariant(src) {
+  V = clone(src);
+  V.items = withIds(V.items || []);
+  V.style = {...DEFAULT_STYLE, ...(V.style || {})};
+  V.sills = V.sills || {};
+  sel = null;
+  refresh(true);
+}
+/** Writes the working variant back into the project. */
+function stash() {
+  if (!P || !V) return;
+  const i = P.variants.findIndex(v => v.id === V.id);
+  const out = {id: V.id, name: V.name, author: V.author || '', note: V.note || '', style: V.style, sills: V.sills, items: stripIds(V.items)};
+  if (i >= 0) P.variants[i] = out; else P.variants.push(out);
+}
+function openProject(p, variantId) {
+  P = {dirty: false, ...p};
+  if (!P.variants?.length) P.variants = [emptyVariant()];
+  useRoom(); renderRoom();
+  undoStack = []; redoStack = []; rsel = null;
+  loadVariant(P.variants.find(v => v.id === variantId) || P.variants[0]);
+  fitKitchen();
+}
+function snapshot() { return JSON.stringify({items: V.items, style: V.style, sills: V.sills, room: P.room}); }
+function commit(before) {
+  if (before !== undefined && before !== snapshot()) { undoStack.push(before); if (undoStack.length > 150) undoStack.shift(); redoStack = []; markDirty(); }
+  refresh();
+}
+function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+function restore(s) {
+  const o = JSON.parse(s); V.items = o.items; V.style = o.style; V.sills = o.sills;
+  const roomChanged = JSON.stringify(o.room) !== JSON.stringify(P.room);
+  P.room = o.room;
+  if (roomChanged) { useRoom(); renderRoom(); validateRsel(); }
+  if (!V.items.find(i => i.id === sel)) sel = null;
+  markDirty(); refresh(true);
+}
+let draftT = 0;
+function markDirty() {
+  P.dirty = true;
+  clearTimeout(draftT);
+  draftT = setTimeout(saveDraft, 400);
+  renderTop();
+}
+function saveDraft() {
+  if (!P) return;
+  stash();
+  try { localStorage.setItem('chopper.draft', JSON.stringify({P, variant: V.id, mode: mode === '3d' ? '2d' : mode})); } catch (e) {}
+}
+const getItem = id => V.items.find(i => i.id === id);
+export function selectItem(id) { sel = id; renderItems(); renderMarks(); renderProps(); }
+
+function refresh(full) {
+  checks = runChecks(V);
+  renderItems(); renderMarks(); renderProps(); renderChecks(); renderTop(); renderEdit();
+  if (full) renderStylePanel();
+  if (mode === 'room') renderRoomPanels();
+  if (window.K3D) window.K3D.sceneDirty();
+}
+
+// ---------- 2D-plan ----------
+function setView(b) { view = b; svg.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`); }
+function fitKitchen() {
+  const [x, y, w, h] = R.room.kitchenView, r = svg.clientWidth / Math.max(1, svg.clientHeight) || 1.4;
+  let vw = w, vh = h; if (vw / vh < r) vw = vh * r; else vh = vw / r;
+  setView({x: x + w / 2 - vw / 2, y: y + h / 2 - vh / 2, w: vw, h: vh});
+}
+function renderRoom() {
+  const g = $('g-room'), r = R.room;
+  const Pt = pts => pts.map(p => p.join(',')).join(' ');
+  let s = `<rect x="-20000" y="-20000" width="50000" height="50000" fill="var(--outside)"/>`;
+  for (const a of r.areas) if (a.kind === 'floor') s += `<polygon points="${Pt(a.poly)}" fill="var(--floor)"/>`;
+  s += `<polygon points="${Pt(r.kitchen)}" fill="var(--kfloor)"/>`;
+  for (const a of r.areas) {
+    if (a.kind === 'tile') s += `<polygon points="${Pt(a.poly)}" fill="var(--wcfloor)"/>`;
+    if (a.kind === 'stair') s += `<polygon points="${Pt(a.poly)}" fill="url(#stairs)" stroke="var(--line2)" stroke-dasharray="4 3"/>`;
+  }
+  for (const w of r.walls) s += `<polygon points="${Pt(w)}" fill="var(--wall)"/>`;
+  for (const b of r.blocks) {
+    const [x, y, w, h] = b.rect;
+    s += b.kind === 'toilet' ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="#fff" stroke="var(--wall)"/>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--inst)"/>`;
+  }
+  for (const w of r.windows) {
+    s += `<rect class="win" data-win="${w.id}" x="${w.x}" y="${w.y}" width="${w.w}" height="${w.h}" fill="var(--glass)" stroke="var(--wall)"/>`;
+    s += w.w < w.h ? `<line x1="${w.x + w.w / 2}" x2="${w.x + w.w / 2}" y1="${w.y}" y2="${w.y + w.h}" stroke="var(--wall)"/>` : `<line y1="${w.y + w.h / 2}" y2="${w.y + w.h / 2}" x1="${w.x}" x2="${w.x + w.w}" stroke="var(--wall)"/>`;
+  }
+  for (const o of r.openings) {
+    s += `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="none" stroke="var(--line2)" stroke-dasharray="3 2"/>`;
+    if (o.swing) {
+      const q = o.swing, f = q.flip, h0 = f ? [q.hinge[0] + q.dir[0] * q.w, q.hinge[1] + q.dir[1] * q.w] : q.hinge;
+      const tip = [h0[0] + q.into[0] * q.w, h0[1] + q.into[1] * q.w], end = f ? q.hinge : [q.hinge[0] + q.dir[0] * q.w, q.hinge[1] + q.dir[1] * q.w];
+      const cw = (q.dir[0] * q.into[1] - q.dir[1] * q.into[0]) > 0 ? (f ? 0 : 1) : (f ? 1 : 0);
+      s += `<line class="door" x1="${h0[0]}" y1="${h0[1]}" x2="${tip[0]}" y2="${tip[1]}"/><path class="arc" d="M${tip[0]} ${tip[1]} A${q.w} ${q.w} 0 0 ${cw} ${end[0]} ${end[1]}"/>`;
+    }
+  }
+  for (const [t, x, y, fs] of r.labels) s += `<text x="${x}" y="${y}" font-size="${fs}" class="rl" text-anchor="middle">${esc(t)}</text>`;
+  g.innerHTML = s;
+}
+function itemSVG(it) {
+  const def = defOf(it), k = def.kind, w = W(it), d = D(it), x0 = -w / 2, y0 = -d / 2, rot = it.rot || 0;
+  let s = '', label = def.label || '';
+  const R = (cls, extra = '') => `<rect class="${cls}" x="${x0}" y="${y0}" width="${w}" height="${d}" ${extra}/>`;
+  const frontLine = `<line class="fl" x1="${x0 + 1}" x2="${-x0 - 1}" y1="${-y0 - 1}" y2="${-y0 - 1}"/>`;
+  if (k === 'base') {
+    const f = it.front || def.front;
+    const cls = f === 'dm' ? 'c-dm' : f === 'filler' || f === 'blind' ? 'c-fill' : f === 'oven' ? 'c-tall' : 'c-base';
+    s += R(cls) + (f !== 'filler' && f !== 'blind' ? frontLine : '');
+    if (f === 'blind') s += `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
+    label = {dm:'DM', oven:'Ugn', sink:'Disk', drawers:'Lådor', door:'', blind:'Hörn', filler:''}[f] ?? '';
+  } else if (k === 'tall') {
+    s += R(it.key === 'fridge_free' ? 'c-steel' : 'c-tall') + frontLine + `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
+    label = def.label || {fridgefreezer:'Kyl/frys', oven2:'Ugn+mikro', appliance:'Apparat', freefridge:'Kyl/frys', tall:'Hög'}[def.front] || '';
+  } else if (k === 'wall') { s += R('c-upper'); label = ''; }
+  else if (k === 'hood') { s += R('c-upper') + `<rect class="c-upper" x="-13" y="${y0}" width="26" height="25"/>`; label = 'Fläkt'; }
+  else if (k === 'shelfwall') { s += R('c-upper'); label = 'Hylla'; }
+  else if (k === 'hob') {
+    s += `<rect class="c-hob" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="2"/>`;
+    const zs = def.model === 'bosch' ? [[-24.1, -11.1, 10.5], [-24.1, 11.4, 9.5], [24.1, -11.1, 10.5], [24.1, 11.4, 9.5]] : [[-14, -12, 9], [-14, 12, 8], [14, -12, 8], [14, 12, 9]];
+    for (const [cx, cy, r] of zs) s += `<circle class="zone" cx="${cx}" cy="${cy}" r="${r}"/>`;
+    if (def.model === 'bosch') { s += `<rect class="vent" x="-7.5" y="${y0 + 5}" width="15" height="${d - 10}" rx="2"/>`; for (let i = 0; i < 5; i++) s += `<line class="zone" x1="${-5 + i * 2.5}" x2="${-5 + i * 2.5}" y1="${y0 + 8}" y2="${-y0 - 8}"/>`; }
+  } else if (k === 'sink') {
+    const ow = def.model === 'double' ? 77 : 54;
+    s += `<rect class="c-sink" x="${-ow / 2}" y="${y0 + 10}" width="${ow}" height="44" rx="3"/>`;
+    if (def.model === 'double') s += `<rect class="bowl" x="-36.5" y="${y0 + 12}" width="34" height="40" rx="5"/><rect class="bowl" x="2.5" y="${y0 + 12}" width="34" height="40" rx="5"/>`;
+    else s += `<rect class="bowl" x="-25" y="${y0 + 12}" width="50" height="40" rx="5"/><circle class="zone" cx="0" cy="${y0 + 32}" r="3"/>`;
+    s += `<circle class="mixer" cx="0" cy="${y0 + 4}" r="3"/><line class="mixer" x1="0" x2="0" y1="${y0 + 4}" y2="${y0 + 17}"/>`;
+  } else if (k === 'island') { s += R('c-base') + frontLine; label = 'Ö'; }
+  else if (k === 'tabletop') { s += R('c-wood'); label = 'Bordsdel'; }
+  else if (k === 'table') { s += `<rect class="c-wood" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="3"/>`; label = 'Bord'; }
+  else if (k === 'roundtable') { s += `<circle class="c-wood" r="${w / 2}"/>`; label = 'Bord'; }
+  else if (k === 'chair') s += `<rect class="c-chair" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="${d - 4}" rx="8"/><line class="fl" x1="${x0 + 6}" x2="${-x0 - 6}" y1="${y0 + 4}" y2="${y0 + 4}"/>`;
+  else if (k === 'stool') s += `<circle class="c-chair" r="${w / 2 - 3}"/>`;
+  else if (k === 'bench') { s += R('c-bench') + `<rect class="c-cush" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="10"/>`; label = 'Soffa'; }
+  else if (k === 'partition') s += R('c-wallp');
+  else if (k === 'door') s += `<line class="door" x1="${x0}" y1="0" x2="${x0}" y2="${w}"/><path class="arc" d="M${-x0} 0 A${w} ${w} 0 0 1 ${x0} ${w}"/>`;
+  else if (k === 'shelf') { s += R('c-shelf'); for (let i = 1; i < 3; i++) s += `<line class="zone" x1="${x0}" x2="${-x0}" y1="${y0 + i * d / 3}" y2="${y0 + i * d / 3}"/>`; label = 'Hyllor'; }
+  else if (k === 'radiator') s += `<rect class="c-upper" x="${x0}" y="${y0}" width="${w}" height="5"/><rect class="c-rad" x="${x0}" y="${y0 + 5}" width="${w}" height="${d - 5}" rx="1.5"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 8.5}" y2="${y0 + 8.5}"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 11.5}" y2="${y0 + 11.5}"/>`;
+  const fs = Math.min(8, Math.max(4.5, Math.min(w, d) / 4.5));
+  const txt = label && !(k === 'wall' && !ui.showUpper) ? `<text class="il" font-size="${fs}" transform="rotate(${-rot})" text-anchor="middle" dominant-baseline="central">${esc(label)}</text>` : '';
+  const layer = ['wall','hood','shelfwall'].includes(k) ? 'up' : ['hob','sink'].includes(k) ? 'in' : 'fl';
+  const hidden = layer === 'up' && !ui.showUpper ? ' style="opacity:.25"' : '';
+  return {layer, html: `<g class="item${it.id === sel ? ' sel' : ''}" data-id="${it.id}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/></g>`};
+}
+function renderItems() {
+  const parts = {fl: '', in: '', up: ''};
+  const order = [...V.items].sort((a, b) => Z0(a) - Z0(b));
+  for (const it of order) { const r = itemSVG(it); parts[r.layer] += r.html; }
+  $('g-items').innerHTML = parts.fl + parts.in + parts.up;
+}
+function dimSVG(p, q, label, cls) {
+  const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L * 3, ny = dx / L * 3;
+  const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+  return `<g class="dim ${cls}"><line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/><line x1="${p[0] - nx}" y1="${p[1] - ny}" x2="${p[0] + nx}" y2="${p[1] + ny}"/><line x1="${q[0] - nx}" y1="${q[1] - ny}" x2="${q[0] + nx}" y2="${q[1] + ny}"/><rect x="${mx - 9}" y="${my - 5}" width="18" height="10" rx="2"/><text x="${mx}" y="${my}" text-anchor="middle" dominant-baseline="central">${esc(label)}</text></g>`;
+}
+function renderMarks() {
+  let s = '';
+  const failing = new Set();
+  for (const m of checks.marks) {
+    if (m.type === 'dim') s += dimSVG(m.p, m.q, m.label, m.sev);
+    if (m.type === 'hit') m.ids.forEach(id => failing.add(id));
+    if (m.type === 'win') { const w = R.room.windows.find(x => x.id === m.win); s += `<rect class="winmark ${m.sev}" x="${w.x - 2}" y="${w.y - 2}" width="${w.w + 4}" height="${w.h + 4}"/>`; }
+  }
+  for (const id of failing) { const it = getItem(id); if (it) s += `<polygon class="hitmark" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`; }
+  if (ui.showTri && checks.tri) s += `<polygon class="tri" points="${checks.tri.P.map(p => p.join(',')).join(' ')}"/>` + checks.tri.P.map(p => `<circle class="trip" cx="${p[0]}" cy="${p[1]}" r="4"/>`).join('');
+  // mått för markerat objekt
+  const it = getItem(sel);
+  if (it && !['hob','sink'].includes(kindOf(it))) {
+    const obs = obstacleSegs(V.items, it, o => isFloorItem(o) && kindOf(o) !== 'door' && !(Z0(it) >= 100 && Z0(o) < 100 && kindOf(o) !== 'tall'));
+    const {ux, uy} = axes(it);
+    const rays = [[toWorld(it, 0, D(it) / 2), uy], [toWorld(it, W(it) / 2, 0), ux], [toWorld(it, -W(it) / 2, 0), [-ux[0], -ux[1]]]];
+    if (defOf(it).snap !== 'wall') rays.push([toWorld(it, 0, -D(it) / 2), [-uy[0], -uy[1]]]);
+    for (const [p, v] of rays) {
+      const dd = rayDist(p, v, obs);
+      if (dd > 0.6 && dd < 400) s += dimSVG(p, [p[0] + v[0] * dd, p[1] + v[1] * dd], Math.round(dd), 'live');
+    }
+    s += `<polygon class="selmark" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`;
+  }
+  $('g-marks').innerHTML = s;
+}
+function toPlan(e) {
+  const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y];
+}
+
+// ---------- Rumsläget: forma rummet, fönster och dörrar ----------
+const r1 = v => Math.round(v * 10) / 10;
+function validateRsel() {
+  if (!rsel) return;
+  if (rsel.type === 'edge' && (!R.room.editable || rsel.i >= P.room.floor.length)) rsel = null;
+  if (rsel.type === 'hole' && !(P.room.holes || []).some(h => h.id === rsel.id)) rsel = null;
+}
+function roomChanged(before) {
+  useRoom(); renderRoom(); validateRsel(); commit(before);
+}
+function renderEdit() {
+  const g = $('g-edit');
+  if (mode !== 'room' || !R.room.editable) { g.innerHTML = ''; return; }
+  const F = R.room.floor, E = edgesOf(P.room.floor), t = R.room.thick;
+  let s = '';
+  for (const e of E) {
+    if (e.L < 0.5) continue;
+    const on = rsel?.type === 'edge' && rsel.i === e.i;
+    const a = [e.a[0] + e.n[0] * t / 2, e.a[1] + e.n[1] * t / 2], b = [e.b[0] + e.n[0] * t / 2, e.b[1] + e.n[1] * t / 2];
+    s += `<line class="edge${on ? ' on' : ''}" data-e="${e.i}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
+    // måtten står utanför väggen, som på en ritning
+    const o = t + 24, p = [e.a[0] + e.n[0] * o, e.a[1] + e.n[1] * o], q = [e.b[0] + e.n[0] * o, e.b[1] + e.n[1] * o];
+    s += dimSVG(p, q, String(Math.round(e.L)), 'room' + (on ? ' on' : '')).replace('<g class="dim', `<g data-len="${e.i}" class="dim`);
+  }
+  for (const h of P.room.holes || []) {
+    const e = E[h.edge]; if (!e) continue;
+    const tt = Math.max(0, Math.min(e.L - h.w, h.t));
+    const pts = [[tt, -2], [tt + h.w, -2], [tt + h.w, t + 2], [tt, t + 2]].map(([u, v]) => [e.a[0] + e.d[0] * u + e.n[0] * v, e.a[1] + e.d[1] * u + e.n[1] * v]);
+    const on = rsel?.type === 'hole' && rsel.id === h.id;
+    s += `<polygon class="hole ${h.type}${on ? ' on' : ''}" data-h="${h.id}" points="${pts.map(p => p.join(',')).join(' ')}"/>`;
+  }
+  for (const p of F) s += `<circle class="vtx" cx="${p[0]}" cy="${p[1]}" r="2.5"/>`;
+  g.innerHTML = s;
+}
+function floorOk(F) {
+  const E = edgesOf(F);
+  return isSimple(F) && E.every(e => e.L < 0.5 || e.L >= 20);
+}
+function setEdgeLength(i, L) {
+  const F0 = P.room.floor, E = edgesOf(F0), e = E[i], n = F0.length;
+  if (!e || !(L >= 20)) return toast('Minst 20 cm');
+  const j = (i + 1) % n, f = E[j];
+  if (Math.abs(f.d[0] * e.d[0] + f.d[1] * e.d[1]) > 0.01) return toast('Väggen kan inte ändras här');
+  const delta = L - e.L, F1 = moveEdge(F0, j, [e.d[0] * delta, e.d[1] * delta]);
+  if (!floorOk(F1)) return toast('Rummet skulle gå i kors med sig självt');
+  const before = snapshot();
+  P.room = {...P.room, floor: F1};
+  roomChanged(before);
+}
+function addHole(type) {
+  if (!R.room.editable) return;
+  const E = edgesOf(P.room.floor);
+  const e = rsel?.type === 'edge' ? E[rsel.i] : rsel?.type === 'hole' ? E[(P.room.holes.find(h => h.id === rsel.id) || {}).edge] : null;
+  if (!e) return toast('Klicka på en vägg först');
+  const T = HOLE_TYPES[type], w = Math.min(T.w, e.L - 10);
+  if (w < 40) return toast('Väggen är för kort');
+  const n = (P.room.holes || []).filter(h => h.type === type).length + 1;
+  const h = {id: holeId(), type, edge: e.i, t: r1((e.L - w) / 2), w, sill: T.sill, head: T.head, name: `${T.name} ${n}`};
+  const before = snapshot();
+  P.room = {...P.room, holes: [...(P.room.holes || []), h]};
+  rsel = {type: 'hole', id: h.id};
+  roomChanged(before);
+}
+function setHole(id, patch) {
+  const before = snapshot();
+  P.room = {...P.room, holes: P.room.holes.map(h => h.id === id ? {...h, ...patch} : h)};
+  roomChanged(before);
+}
+function delHole(id) {
+  const before = snapshot();
+  P.room = {...P.room, holes: P.room.holes.filter(h => h.id !== id)};
+  rsel = null; roomChanged(before);
+}
+function splitSel() {
+  if (rsel?.type !== 'edge') return toast('Klicka på en vägg först');
+  const F0 = P.room.floor, before = snapshot();
+  const F1 = splitEdge(F0, rsel.i);
+  // hålen på väggarna efter den delade flyttas två steg; de på den delade väggen hamnar på rätt halva
+  const E0 = edgesOf(F0)[rsel.i];
+  const holes = (P.room.holes || []).map(h => {
+    if (h.edge > rsel.i) return {...h, edge: h.edge + 2};
+    if (h.edge === rsel.i && h.t + h.w / 2 > E0.L / 2) return {...h, edge: h.edge + 2, t: Math.max(0, h.t - E0.L / 2)};
+    return h;
+  });
+  P.room = {...P.room, floor: F1, holes};
+  rsel = {type: 'edge', i: rsel.i + 2};
+  roomChanged(before);
+  toast('Dra i den markerade halvan för att göra ett hack');
+}
+function useTemplate(key) {
+  const T = TEMPLATES.find(t => t.key === key); if (!T) return;
+  const before = snapshot();
+  const spec = T.make(); spec.name = P.room.name || spec.name;
+  P.room = spec; rsel = null;
+  roomChanged(before); fitKitchen();
+}
+function renderRoomPanels() {
+  const r = R.room, left = $('roomtools'), right = $('roomprops');
+  let h = `<h2>Rummet</h2><label>Namn<input class="input" id="r-name" value="${esc(P.room.name || '')}"></label>`;
+  h += `<div class="two"><label>Takhöjd (cm)<input class="input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
+  if (r.editable) h += `<label>Väggtjocklek (cm)<input class="input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
+  h += `</div>`;
+  if (r.editable) {
+    h += `<p class="meta">Golvyta ${areaOf(r.floor).toFixed(1).replace('.', ',')} m² · ${r.floor.length} väggar</p>`;
+    h += `<h2>Lägg till i markerad vägg</h2><div class="tool-row"><button class="btn btn-small" data-add="window">Fönster</button><button class="btn btn-small" data-add="door">Dörr</button><button class="btn btn-small" data-add="opening">Öppning</button></div>`;
+    h += `<div class="tool-row"><button class="btn btn-small" id="r-split"${rsel?.type === 'edge' ? '' : ' disabled'}>Dela väggen</button></div>`;
+    h += `<p class="hint">Dra i en vägg för att flytta den. Klicka på ett mått för att skriva in längden. Dra fönster och dörrar längs väggen. <b>Dela väggen</b> gör ett hack: dra sedan i ena halvan.</p>`;
+  } else {
+    h += `<p class="info">Rummet är en inläst ritning. Det kan inte formas om här, men takhöjd och bröstningar går att ändra. Börja från en mall för att rita ett eget rum.</p>`;
+  }
+  h += `<h2>Börja från en mall</h2><div class="tpl">${TEMPLATES.map(t => `<button class="card tplc" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`;
+  left.innerHTML = h;
+  // höger: markerad vägg eller öppning
+  let q = '';
+  if (r.editable && rsel?.type === 'edge') {
+    const e = edgesOf(P.room.floor)[rsel.i];
+    q += `<div class="ph"><strong>Vägg ${rsel.i + 1}</strong><span>Insidan av väggen</span></div><label>Längd (cm)<input class="input" type="number" id="e-len" min="20" step="1" value="${Math.round(e.L)}"></label><p class="hint">Längden ändras genom att väggen efter den flyttas.</p>`;
+    const hs = (P.room.holes || []).filter(x => x.edge === rsel.i);
+    if (hs.length) q += `<p class="meta">${hs.map(x => esc(x.name)).join(', ')}</p>`;
+  } else if (rsel?.type === 'hole') {
+    const hh = P.room.holes.find(x => x.id === rsel.id), e = edgesOf(P.room.floor)[hh.edge];
+    q += `<div class="ph"><strong>${esc(hh.name)}</strong><span>På vägg ${hh.edge + 1}, ${Math.round(e.L)} cm lång</span></div>`;
+    q += `<label>Namn<input class="input" id="h-name" value="${esc(hh.name)}"></label>`;
+    q += `<label>Typ<select id="h-type">${Object.entries(HOLE_TYPES).map(([k, v]) => `<option value="${k}"${k === hh.type ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>`;
+    q += `<div class="two"><label>Bredd (cm)<input class="input" type="number" id="h-w" min="30" max="${Math.round(e.L)}" value="${Math.round(hh.w)}"></label><label>Från hörnet (cm)<input class="input" type="number" id="h-t" min="0" max="${Math.round(e.L - hh.w)}" value="${Math.round(hh.t)}"></label></div>`;
+    q += `<div class="two">${hh.type === 'window' ? `<label>Bröstning (cm)<input class="input" type="number" id="h-sill" min="0" max="200" value="${hh.sill ?? 90}"></label>` : ''}<label>Överkant (cm)<input class="input" type="number" id="h-head" min="100" max="${R.room.height}" value="${hh.head ?? 210}"></label></div>`;
+    if (hh.type === 'door') q += `<label class="check"><input type="checkbox" id="h-flip"${hh.flip ? ' checked' : ''}> Gångjärn på andra sidan</label>`;
+    q += `<div class="tool-row"><button class="btn btn-small btn-danger" id="h-del">Ta bort</button></div>`;
+  } else {
+    q += `<p class="hint">${r.editable ? 'Klicka på en vägg, ett fönster eller en dörr för att ändra det.' : 'Den inlästa ritningen har dessa fönster och öppningar:'}</p>`;
+    if (!r.editable) q += `<ul class="plain">${r.windows.map(w => `<li>${esc(w.name)}</li>`).join('')}${r.openings.map(o => `<li>${esc(o.name)}</li>`).join('')}</ul>`;
+  }
+  right.innerHTML = q;
+}
+function tplThumb(t) {
+  const s = t.make(), F = s.floor, xs = F.map(p => p[0]), ys = F.map(p => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0, m = Math.max(w, h) * 1.2;
+  return `<svg viewBox="${x0 + w / 2 - m / 2} ${y0 + h / 2 - m / 2} ${m} ${m}" class="th"><polygon points="${F.map(p => p.join(',')).join(' ')}" fill="var(--kfloor)" stroke="var(--wall)" stroke-width="${m / 40}"/></svg>`;
+}
+function wireRoomPanels() {
+  const left = $('roomtools'), right = $('roomprops');
+  left.addEventListener('change', e => {
+    const id = e.target.id, before = snapshot();
+    if (id === 'r-name') { P.room = {...P.room, name: e.target.value.trim()}; commit(before); return; }
+    if (id === 'r-height') { const v = Math.max(180, Math.min(500, +e.target.value || 250)); P.room = {...P.room, height: v}; roomChanged(before); }
+    if (id === 'r-thick') { const v = Math.max(5, Math.min(60, +e.target.value || 12)); P.room = {...P.room, thick: v}; roomChanged(before); }
+  });
+  left.addEventListener('click', e => {
+    const a = e.target.closest('[data-add]'); if (a) return addHole(a.dataset.add);
+    if (e.target.closest('#r-split')) return splitSel();
+    const t = e.target.closest('[data-tpl]');
+    if (t) openModal('Byta rum?', '<p>Rummet ersätts av mallen. Inredningen ligger kvar där den står. Det går att ångra.</p>', [['Avbryt', null], ['Byt rum', () => useTemplate(t.dataset.tpl)]]);
+  });
+  right.addEventListener('change', e => {
+    const id = e.target.id, v = e.target.value;
+    if (id === 'e-len') return setEdgeLength(rsel.i, +v);
+    if (rsel?.type !== 'hole') return;
+    const hh = P.room.holes.find(x => x.id === rsel.id), e2 = edgesOf(P.room.floor)[hh.edge];
+    if (id === 'h-name') setHole(hh.id, {name: v.trim() || hh.name});
+    if (id === 'h-type') setHole(hh.id, {type: v, sill: HOLE_TYPES[v].sill, head: hh.head ?? HOLE_TYPES[v].head});
+    if (id === 'h-w') { const w = Math.max(30, Math.min(e2.L, +v || hh.w)); setHole(hh.id, {w, t: Math.min(hh.t, e2.L - w)}); }
+    if (id === 'h-t') setHole(hh.id, {t: Math.max(0, Math.min(e2.L - hh.w, +v || 0))});
+    if (id === 'h-sill') setHole(hh.id, {sill: Math.max(0, Math.min(200, +v || 0))});
+    if (id === 'h-head') setHole(hh.id, {head: Math.max(100, Math.min(R.room.height, +v || 210))});
+    if (id === 'h-flip') setHole(hh.id, {flip: e.target.checked});
+  });
+  right.addEventListener('click', e => { if (e.target.closest('#h-del') && rsel?.type === 'hole') delHole(rsel.id); });
+}
+
+// ---------- Mus och tangentbord på planen ----------
+let drag = null;
+function wirePlan() {
+  svg.addEventListener('pointerdown', e => {
+    svg.setPointerCapture(e.pointerId);
+    const [px, py] = toPlan(e);
+    if (mode === 'room') {
+      const lenEl = e.target.closest('[data-len]'), holeEl = e.target.closest('[data-h]'), edgeEl = e.target.closest('[data-e]');
+      if (lenEl) { rsel = {type: 'edge', i: +lenEl.dataset.len}; renderEdit(); renderRoomPanels(); setTimeout(() => { const el = $('e-len'); if (el) { el.focus(); el.select(); } }, 0); drag = null; return; }
+      if (holeEl) {
+        const h = P.room.holes.find(x => x.id === holeEl.dataset.h), E = edgesOf(P.room.floor)[h.edge];
+        const s = (px - E.a[0]) * E.d[0] + (py - E.a[1]) * E.d[1];
+        rsel = {type: 'hole', id: h.id};
+        drag = {type: 'hole', id: h.id, grab: s - h.t, e: E, before: snapshot(), moved: false};
+        renderEdit(); renderRoomPanels(); return;
+      }
+      if (edgeEl) {
+        const i = +edgeEl.dataset.e;
+        rsel = {type: 'edge', i};
+        drag = {type: 'edge', i, p0: [px, py], F0: P.room.floor.map(p => [...p]), n: edgesOf(P.room.floor)[i].n, before: snapshot(), moved: false};
+        renderEdit(); renderRoomPanels(); return;
+      }
+      drag = {type: 'pan', sx: e.clientX, sy: e.clientY, v: {...view}, moved: false};
+      return;
+    }
+    const g = e.target.closest('.item');
+    if (g) {
+      const it = getItem(g.dataset.id);
+      sel = it.id;
+      drag = {type: 'item', id: it.id, dx: it.x - px, dy: it.y - py, before: snapshot(), moved: false};
+      renderItems(); renderMarks(); renderProps();
+    } else {
+      drag = {type: 'pan', sx: e.clientX, sy: e.clientY, v: {...view}, moved: false};
+    }
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (drag.type === 'item') {
+      const it = getItem(drag.id), [px, py] = toPlan(e);
+      it.x = px + drag.dx; it.y = py + drag.dy; drag.moved = true;
+      snapItem(it, V.items, e.altKey);
+      if (isRun(it) && drag.kids === undefined) drag.kids = V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it).map(o => ({o, l: toLocal(it, o.x, o.y), r: o.rot - it.rot}));
+      if (drag.kids) for (const k of drag.kids) { [k.o.x, k.o.y] = toWorld(it, k.l[0], k.l[1]); k.o.rot = it.rot + k.r; }
+      checks = runChecks(V); renderItems(); renderMarks();
+    } else if (drag.type === 'edge') {
+      const [px, py] = toPlan(e), off = Math.round((px - drag.p0[0]) * drag.n[0] + (py - drag.p0[1]) * drag.n[1]);
+      const F1 = moveEdge(drag.F0, drag.i, [drag.n[0] * off, drag.n[1] * off]);
+      if (!floorOk(F1)) return;
+      P.room = {...P.room, floor: F1}; drag.moved = off !== 0;
+      useRoom(); renderRoom(); renderEdit(); checks = runChecks(V); renderMarks();
+    } else if (drag.type === 'hole') {
+      const [px, py] = toPlan(e), E = drag.e, s = (px - E.a[0]) * E.d[0] + (py - E.a[1]) * E.d[1];
+      const h = P.room.holes.find(x => x.id === drag.id);
+      const t = Math.round(Math.max(0, Math.min(E.L - h.w, s - drag.grab)));
+      if (t === h.t) return;
+      P.room = {...P.room, holes: P.room.holes.map(x => x.id === drag.id ? {...x, t} : x)}; drag.moved = true;
+      useRoom(); renderRoom(); renderEdit(); checks = runChecks(V); renderMarks();
+    } else {
+      const s = view.w / svg.clientWidth;
+      setView({...drag.v, x: drag.v.x - (e.clientX - drag.sx) * s, y: drag.v.y - (e.clientY - drag.sy) * s});
+      drag.moved = Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3;
+    }
+  });
+  svg.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.type === 'item' && d.moved) commit(d.before);
+    else if (d.type === 'edge') {
+      if (d.moved) {
+        // städa bort hack som blev noll och raka hörn, och flytta hålen med
+        const F1 = P.room.floor, F2 = cleanFloor(F1);
+        if (F2.length !== F1.length) { P.room = {...P.room, floor: F2, holes: remapHoles(P.room.holes || [], F1, F2)}; rsel = null; }
+        roomChanged(d.before);
+      }
+    } else if (d.type === 'hole') { if (d.moved) roomChanged(d.before); }
+    else if (d.type === 'pan' && !d.moved) {
+      if (mode === 'room') { rsel = null; renderEdit(); renderRoomPanels(); }
+      else { sel = null; renderItems(); renderMarks(); renderProps(); }
+    }
+  });
+  svg.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [px, py] = toPlan(e), f = Math.exp(e.deltaY * 0.0012);
+    const w = Math.min(5000, Math.max(60, view.w * f)), h = view.h * w / view.w;
+    setView({x: px - (px - view.x) * w / view.w, y: py - (py - view.y) * h / view.h, w, h});
+  }, {passive: false});
+  new ResizeObserver(() => { if (svg.clientWidth) { const r = svg.clientWidth / svg.clientHeight; setView({...view, h: view.w / r}); } }).observe(svg);
+  svg.addEventListener('dragover', e => e.preventDefault());
+  svg.addEventListener('drop', e => { e.preventDefault(); const key = e.dataTransfer.getData('text/kp'); if (CAT[key]) addItem(key, toPlan(e)); });
+}
+
+// ---------- Lägga till, redigera ----------
+function addItem(key, at) {
+  if (mode === 'room') setMode('2d');
+  const before = snapshot();
+  const it = {key, x: at ? at[0] : view.x + view.w / 2, y: at ? at[1] : view.y + view.h / 2, rot: 0, id: 'i' + (seq++)};
+  V.items.push(it); snapItem(it, V.items, false); sel = it.id; commit(before);
+}
+function setProp(id, patch) {
+  const it = getItem(id); if (!it) return;
+  const before = snapshot(); Object.assign(it, patch);
+  if (patch.w !== undefined || patch.d !== undefined) snapItem(it, V.items, false);
+  commit(before);
+}
+function rotateSel(delta) {
+  const it = getItem(sel); if (!it) return;
+  const before = snapshot();
+  it.rot = ((it.rot || 0) + delta + 360) % 360;
+  if (defOf(it).snap === 'wall') { const {uy} = axes(it); it.x += uy[0] * 2; it.y += uy[1] * 2; snapItem(it, V.items, false); }
+  commit(before);
+}
+function delSel() { if (!sel) return; const before = snapshot(); V.items = V.items.filter(i => i.id !== sel); sel = null; commit(before); }
+function dupSel() {
+  const it = getItem(sel); if (!it) return;
+  const before = snapshot(), n = {...clone(it), id: 'i' + (seq++)}, {ux} = axes(it);
+  n.x += ux[0] * W(it); n.y += ux[1] * W(it);
+  V.items.push(n); snapItem(n, V.items, false); sel = n.id; commit(before);
+}
+function onKey(e) {
+  if (!document.body.contains(svg)) return;
+  if (e.target.closest('input,textarea,select') || $('modal').open) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && k === 'y') { e.preventDefault(); redo(); }
+  else if (mod && k === 's') { e.preventDefault(); save(); }
+  else if (mode === 'room') {
+    if ((k === 'delete' || k === 'backspace') && rsel?.type === 'hole') { e.preventDefault(); delHole(rsel.id); }
+    else if (k === 'escape') { rsel = null; renderEdit(); renderRoomPanels(); }
+  }
+  else if (mod && k === 'd') { e.preventDefault(); dupSel(); }
+  else if (k === 'r') rotateSel(e.shiftKey ? -90 : 90);
+  else if (k === 'delete' || k === 'backspace') { if (sel) { e.preventDefault(); delSel(); } }
+  else if (k === 'escape') { sel = null; refresh(); }
+  else if (k.startsWith('arrow') && sel) {
+    e.preventDefault(); const it = getItem(sel), st = e.shiftKey ? 10 : 1, before = snapshot();
+    if (k === 'arrowleft') it.x -= st; if (k === 'arrowright') it.x += st; if (k === 'arrowup') it.y -= st; if (k === 'arrowdown') it.y += st;
+    commit(before);
+  }
+}
+
+// ---------- Katalog ----------
+function thumb(def) {
+  const it = {key: def.key, x: 0, y: 0, rot: 0, id: '_'};
+  const w = def.w, d = def.d, m = Math.max(w, d) * 1.15;
+  return `<svg viewBox="${-m / 2} ${-m / 2} ${m} ${m}" class="th">${itemSVG(it).html.replace(' class="item', ' class="itm')}</svg>`;
+}
+function renderCatalog(q = '') {
+  const groups = {};
+  for (const c of CATALOG) if (!q || (c.name + ' ' + c.cat).toLowerCase().includes(q.toLowerCase())) (groups[c.cat] ||= []).push(c);
+  $('cat-list').innerHTML = Object.entries(groups).map(([g, list]) => `<h3>${esc(g)}</h3><div class="cards">${list.map(c => `<button class="card" draggable="true" data-key="${c.key}" title="${esc(c.info || c.name)}">${thumb(c)}<span>${esc(c.name)}</span><small>${c.fixed ? `${c.w} × ${c.d}` : (c.widths ? c.widths.join(', ') : c.w)}</small></button>`).join('')}</div>`).join('');
+}
+
+// ---------- Egenskaper ----------
+const opt = (list, cur, fmt = v => v) => list.map(v => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
+function renderProps() {
+  const it = getItem(sel), box = $('props');
+  if (!it) { box.innerHTML = `<p class="hint">Klicka på ett objekt för att ändra det. Dra från katalogen eller klicka på en byggkloss för att lägga till.</p><p class="keys"><kbd>R</kbd> vrid · <kbd>Del</kbd> ta bort · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicera · <kbd>Alt</kbd> dra utan att fästa · piltangenter flyttar 1 cm</p>`; return; }
+  const def = defOf(it);
+  const widths = def.widths || [def.w];
+  let h = `<div class="ph"><strong>${esc(def.name)}</strong><span>${esc(def.cat)}</span></div>`;
+  if (def.info) h += `<p class="info">${esc(def.info)}</p>`;
+  if (!def.fixed) {
+    h += `<label>Bredd (cm)<span class="row"><select id="p-wsel">${opt([...new Set([...widths, W(it)])].sort((a, b) => a - b), W(it))}</select>${def.custom || !widths.includes(W(it)) ? `<input id="p-w" type="number" min="5" max="600" step="0.5" value="${W(it)}">` : ''}</span></label>`;
+    if (def.depths) h += `<label>Djup (cm)<select id="p-d">${opt([...new Set([...def.depths, D(it)])].sort((a, b) => a - b), D(it))}</select></label>`;
+    if (def.round) h += ``;
+  }
+  if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['door','drawers','sink','blind','filler'], it.front || def.front, v => ({door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
+  if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+  h += `<label>Vridning<span class="row"><button id="p-rl" class="btn btn-small" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="btn btn-small" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
+  h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
+  h += `<div class="row"><button id="p-dup" class="btn btn-small">Duplicera</button><button id="p-del" class="btn btn-small btn-danger">Ta bort</button></div>`;
+  box.innerHTML = h;
+  const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
+  on('p-wsel', 'change', e => setProp(it.id, {w: +e.target.value}));
+  on('p-w', 'change', e => setProp(it.id, {w: Math.max(5, +e.target.value || W(it))}));
+  on('p-d', 'change', e => setProp(it.id, {d: +e.target.value}));
+  on('p-front', 'change', e => setProp(it.id, {front: e.target.value}));
+  on('p-color', 'change', e => setProp(it.id, {color: e.target.value || undefined}));
+  on('p-rot', 'change', e => setProp(it.id, {rot: ((+e.target.value % 360) + 360) % 360}));
+  on('p-rl', 'click', () => rotateSel(-90)); on('p-rr', 'click', () => rotateSel(90));
+  on('p-dup', 'click', dupSel); on('p-del', 'click', delSel);
+}
+function renderChecks() {
+  const L = checks.list, n = {err: 0, warn: 0};
+  L.forEach(c => n[c.sev] !== undefined && n[c.sev]++);
+  $('chk-sum').textContent = n.err || n.warn ? `${n.err} fel · ${n.warn} varningar` : 'Inga fel';
+  $('chk-sum').className = 'pill ' + (n.err ? 'err' : n.warn ? 'warn' : 'ok');
+  $('chk-list').innerHTML = L.map((c, i) => `<li class="${c.sev}" data-i="${i}"><b>${esc(c.title)}</b><span>${esc(c.text)}</span></li>`).join('') || '<li class="ok"><b>Allt ser bra ut</b></li>';
+  $('stats').innerHTML = stats(V).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+}
+function renderStylePanel() {
+  const names = {front:'Luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
+  $('style').innerHTML = Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${V.style[k] === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`).join('')
+    + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
+}
+
+// ---------- Kök och varianter ----------
+const fmtDate = t => t ? new Date(t).toLocaleDateString('sv-SE', {day: 'numeric', month: 'short', year: 'numeric'}) : '';
+function renderTop() {
+  if (!P || !V) return;
+  $('proj-name').textContent = P.name || 'Namnlöst kök';
+  $('var-sel').innerHTML = P.variants.map(v => `<option value="${esc(v.id)}">${esc(v.id === V.id ? V.name : v.name)}</option>`).join('');
+  $('var-sel').value = V.id;
+  const where = P.where === 'cloud' ? 'i ditt konto' : P.where === 'local' ? 'i webbläsaren' : '';
+  $('save-state').textContent = P.dirty ? (P.id ? 'Ändrat' : 'Inte sparat') : (P.id ? `Sparat ${where}` : '');
+  $('save-state').className = 'save-state' + (P.dirty ? ' dirty' : '');
+  $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
+  $('var-note').textContent = V.note || '';
+}
+function switchVariant(id) {
+  stash();
+  const v = P.variants.find(x => x.id === id); if (!v) return;
+  loadVariant(v); saveDraft();
+}
+function variantDialog(isNew) {
+  openModal(isNew ? 'Ny variant' : 'Variant', `<label>Namn<input class="input" id="m-name" value="${esc(isNew ? `Variant ${P.variants.length + 1}` : V.name)}" required></label>`
+    + (isNew ? `<label>Börja med<select id="m-from"><option value="copy">En kopia av ${esc(V.name)}</option><option value="empty">Bara rummet</option></select></label>` : `<label>Ritad av<input class="input" id="m-author" value="${esc(V.author || '')}" placeholder="Namn"></label><label>Kommentar<textarea id="m-note" rows="3">${esc(V.note || '')}</textarea></label>`),
+    isNew ? [['Avbryt', null], ['Skapa', m => {
+      stash();
+      const name = m.querySelector('#m-name').value.trim() || 'Ny variant';
+      const from = m.querySelector('#m-from').value;
+      const v = {...(from === 'copy' ? clone(P.variants.find(x => x.id === V.id)) : emptyVariant()), id: 'v' + Date.now().toString(36), name, author: '', note: ''};
+      if (from === 'empty') v.style = clone(V.style);
+      P.variants.push(v); loadVariant(v); markDirty();
+    }]]
+    : [...(P.variants.length > 1 ? [['Ta bort varianten', () => openModal('Ta bort varianten?', `<p>${esc(V.name)} tas bort ur köket.</p>`, [['Avbryt', null], ['Ta bort', () => { P.variants = P.variants.filter(x => x.id !== V.id); loadVariant(P.variants[0]); markDirty(); }]])]] : []), ['Avbryt', null], ['Spara', m => {
+      const before = snapshot();
+      V.name = m.querySelector('#m-name').value.trim() || V.name;
+      V.author = m.querySelector('#m-author').value.trim(); V.note = m.querySelector('#m-note').value.trim();
+      stash(); commit(before); markDirty();
+    }]]);
+}
+function docOf() { stash(); return {v: 1, room: P.room, variants: P.variants}; }
+async function save(asCopy) {
+  if (!P) return;
+  const btn = $('save'); btn.disabled = true;
+  try {
+    const target = asCopy ? null : P.where;
+    const r = await store.saveProject({id: asCopy ? null : P.id, name: P.name, doc: docOf(), where: target});
+    P.id = r.id; P.where = r.where; P.dirty = false; renderTop(); saveDraft();
+    toast(r.where === 'cloud' ? 'Sparat i ditt konto' : 'Sparat i webbläsaren');
+  } catch (e) {
+    toast('Kunde inte spara: ' + e.message);
+  } finally { btn.disabled = false; }
+}
+function renameProject() {
+  openModal('Köket', `<label>Namn på köket<input class="input" id="m-name" value="${esc(P.name || '')}" required></label>`, [['Avbryt', null], ['Spara', m => { P.name = m.querySelector('#m-name').value.trim() || P.name; markDirty(); }]]);
+}
+function confirmLeave(then) {
+  if (!P?.dirty) return then();
+  openModal('Osparade ändringar', '<p>Köket du har öppet har ändringar som inte är sparade.</p>', [['Avbryt', null], ['Släng ändringarna', then], ['Spara först', async () => { await save(); then(); }]]);
+}
+async function projectsDialog() {
+  openModal('Mina kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
+  const L = await store.listProjects();
+  const m = $('modal'); if (!m.open) return;
+  const row = p => `<li><button class="linkish" data-open="${esc(p.id)}" data-where="${p.where}"><b>${esc(p.name)}</b><small>${fmtDate(p.updated)}${p.shared ? ' · delat' : ''}</small></button>${p.where === 'local' && L.cloud ? `<button class="btn btn-small" data-move="${esc(p.id)}">Flytta till kontot</button>` : ''}<button class="btn btn-small btn-quiet" data-del="${esc(p.id)}" data-where="${p.where}" aria-label="Ta bort ${esc(p.name)}">Ta bort</button></li>`;
+  let h = '';
+  if (L.cloud) h += `<h3>I ditt konto</h3>${L.cloud.length ? `<ul class="plist">${L.cloud.map(row).join('')}</ul>` : '<p class="hint">Inga kök sparade än.</p>'}`;
+  else if (currentUser()) h += `<p class="info">Kontot svarar inte just nu${L.cloudError ? ` (${esc(L.cloudError)})` : ''}. Det du sparar hamnar i webbläsaren så länge.</p>`;
+  else h += `<p class="info">${authState() === 'unavailable' ? 'Inloggning fungerar på nassau.se.' : '<button class="btn btn-small btn-secondary" id="m-signin">Logga in</button> för att spara köken i ditt Nassau-konto och dela dem med en länk.'}</p>`;
+  if (L.local.length) h += `<h3>I den här webbläsaren</h3><ul class="plist">${L.local.map(row).join('')}</ul>`;
+  m.querySelector('.mbody').innerHTML = h;
+  const btns = m.querySelector('.row.end');
+  btns.insertAdjacentHTML('afterbegin', '<button type="button" class="btn" id="m-import">Läs in fil…</button><button type="button" class="btn btn-primary" id="m-new">Nytt kök</button>');
+  m.querySelector('#m-new').onclick = () => { m.close(); confirmLeave(newDialog); };
+  m.querySelector('#m-import').onclick = () => { m.close(); importDialog(); };
+  m.querySelector('#m-signin')?.addEventListener('click', () => { m.close(); signIn(); });
+  m.querySelector('.mbody').addEventListener('click', async e => {
+    const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]'), mv = e.target.closest('[data-move]');
+    if (o) { m.close(); confirmLeave(async () => { try { const p = await store.loadProject(o.dataset.open, o.dataset.where); openProject({id: p.id, where: p.where, name: p.name, ...fromDoc(p.doc), share: p.share}); setMode('2d'); saveDraft(); } catch (err) { toast('Kunde inte öppna: ' + err.message); } }); }
+    if (d) { m.close(); openModal('Ta bort köket?', '<p>Köket och alla dess varianter tas bort. Det går inte att ångra.</p>', [['Avbryt', null], ['Ta bort', async () => { try { await store.deleteProject(d.dataset.del, d.dataset.where); if (P.id === d.dataset.del) { P.id = null; P.where = null; P.dirty = true; renderTop(); } toast('Borttaget'); } catch (err) { toast('Kunde inte ta bort: ' + err.message); } projectsDialog(); }]]); }
+    if (mv) { try { const p = await store.loadProject(mv.dataset.move, 'local'); const r = await store.saveProject({id: null, name: p.name, doc: p.doc, where: 'cloud'}); await store.deleteProject(p.id, 'local'); if (P.id === p.id) { P.id = r.id; P.where = 'cloud'; renderTop(); } toast('Flyttat till kontot'); projectsDialog(); } catch (err) { toast('Kunde inte flytta: ' + err.message); } }
+  });
+}
+function fromDoc(doc) {
+  const room = doc.room || TEMPLATES[0].make();
+  const variants = (doc.variants || []).map(v => ({...v, id: v.id || 'v' + Math.random().toString(36).slice(2, 8), items: (v.items || []).filter(i => CAT[i.key])}));
+  return {room, variants};
+}
+function newDialog() {
+  openModal('Nytt kök', `<p class="hint">Välj en form att börja från. Mått, fönster och dörrar ändrar du sedan i läget <b>Rum</b>.</p><label>Namn på köket<input class="input" id="m-name" value="Mitt kök"></label><div class="tpl" id="m-tpl">${TEMPLATES.map((t, i) => `<button type="button" class="card tplc${i === 0 ? ' on' : ''}" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`,
+    [['Avbryt', null], ['Skapa', m => {
+      const key = m.querySelector('.tplc.on')?.dataset.tpl || 'rect';
+      const p = newProject(key); p.name = m.querySelector('#m-name').value.trim() || 'Mitt kök'; p.room.name = p.name;
+      openProject({...p, where: null}); P.dirty = true; renderTop(); setMode('room'); saveDraft();
+    }]]);
+  $('m-tpl').addEventListener('click', e => { const b = e.target.closest('.tplc'); if (!b) return; $('m-tpl').querySelectorAll('.tplc').forEach(x => x.classList.toggle('on', x === b)); });
+}
+function exportFile() {
+  const json = JSON.stringify({chopper: 1, name: P.name, ...docOf()}, null, 1);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([json], {type: 'application/json'}));
+  a.download = `${(P.name || 'kok').replace(/[^\wåäöÅÄÖ -]/g, '').trim() || 'kok'}.chopper.json`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function importDialog() {
+  openModal('Läs in fil', `<p class="hint">Välj en .chopper.json-fil (ett helt kök), eller en exporterad variant från Köksplaneraren.</p><input type="file" id="m-file" accept=".json,application/json"><textarea id="m-json" rows="6" placeholder="…eller klistra in texten här"></textarea>`,
+    [['Avbryt', null], ['Läs in', m => {
+      let o; try { o = JSON.parse(m.querySelector('#m-json').value); } catch (e) { return toast('Kunde inte läsa filen'); }
+      if (o && o.chopper && o.room) {
+        confirmLeave(() => { openProject({id: null, where: null, name: o.name || 'Inläst kök', ...fromDoc(o)}); P.dirty = true; renderTop(); setMode('2d'); saveDraft(); toast('Köket är inläst. Spara det för att behålla det.'); });
+      } else if (o && Array.isArray(o.items)) {
+        stash();
+        const v = {id: 'v' + Date.now().toString(36), name: o.name || 'Inläst variant', author: o.author || '', note: o.note || '', style: o.style, sills: o.sills || {}, items: o.items.filter(i => CAT[i.key])};
+        P.variants.push(v); loadVariant(v); markDirty(); toast('Varianten är inläst i det här köket');
+      } else toast('Filen är inte ett kök');
+    }]]);
+  $('m-file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) $('m-json').value = await f.text(); });
+}
+async function shareDialog() {
+  if (!currentUser()) {
+    return openModal('Dela köket', `<p>Logga in med ditt Nassau-konto för att dela köket med en länk. Den som får länken kan titta och spara en egen kopia, men inte ändra i ditt.</p>${authState() === 'unavailable' ? '<p class="hint">Inloggning fungerar på nassau.se.</p>' : ''}`, [['Avbryt', null], ...(authState() === 'unavailable' ? [] : [['Logga in', () => signIn()]])]);
+  }
+  if (P.where !== 'cloud' || P.dirty || !P.id) {
+    await save(P.where === 'local');
+    if (P.where !== 'cloud') return;
+  }
+  try {
+    const token = await store.shareProject(P.id), url = store.shareUrl(token);
+    P.share = token;
+    openModal('Dela köket', `<p class="hint">Alla med länken kan se köket som det är sparat och spara en egen kopia.</p><input class="input" id="m-url" readonly value="${esc(url)}">`,
+      [['Sluta dela', async () => { try { await store.unshareProject(P.id); P.share = null; toast('Länken fungerar inte längre'); } catch (e) { toast('Kunde inte: ' + e.message); } }], ['Stäng', null], ['Kopiera länken', async () => { try { await navigator.clipboard.writeText(url); toast('Länken är kopierad'); } catch (e) { toast('Markera länken och kopiera'); } }]]);
+    setTimeout(() => $('m-url')?.select(), 50);
+  } catch (e) { toast('Kunde inte dela: ' + e.message); }
+}
+
+// ---------- Dialog och meddelanden ----------
+export function openModal(title, html, buttons) {
+  const m = $('modal');
+  if (m.open) m.close();
+  m.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="mbody">${html}</div><div class="row end">${buttons.map(([t], i) => `<button class="btn${i === buttons.length - 1 ? ' btn-primary' : ''}" value="${i}">${esc(t)}</button>`).join('')}</div></form>`;
+  m.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const i = +(e.submitter?.value ?? buttons.length - 1); m.close(); const f = buttons[i]?.[1]; if (f) f(m); });
+  m.showModal();
+}
+let toastT;
+export function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
+
+// ---------- Vyer ----------
+async function setMode(m) {
+  mode = m;
+  $('ch').dataset.mode = m;
+  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === m);
+  renderItems(); renderEdit();
+  if (m === 'room') renderRoomPanels();
+  if (m === '3d') {
+    if (!window.K3D) {
+      $('v3-status').textContent = 'Laddar 3D…';
+      try { const mod = await import('./view3d.js'); await mod.import3D(); }
+      catch (e) { $('v3-status').textContent = '3D kunde inte laddas: ' + e.message; }
+    } else window.K3D.show();
+  } else if (window.K3D) window.K3D.hide();
+}
+
+// ---------- Start ----------
+export async function start(root) {
+  root.innerHTML = MARKUP;
+  svg = $('plan');
+  wirePlan(); wireRoomPanels();
+  document.addEventListener('keydown', onKey);
+  $('cat-q').addEventListener('input', e => renderCatalog(e.target.value));
+  $('cat-list').addEventListener('click', e => { const b = e.target.closest('.card'); if (b) addItem(b.dataset.key); });
+  $('cat-list').addEventListener('dragstart', e => { const b = e.target.closest('.card'); if (b) e.dataTransfer.setData('text/kp', b.dataset.key); });
+  $('chk-list').addEventListener('click', e => {
+    const li = e.target.closest('li'); if (!li) return;
+    const c = checks.list[+li.dataset.i]; if (c && c.ids[0]) { sel = c.ids[0]; if (mode !== '2d') setMode('2d'); refresh(); }
+  });
+  $('style').addEventListener('change', e => {
+    const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
+    if (s) V.style[s] = e.target.value;
+    if (w) V.sills[w] = +e.target.value;
+    commit(before);
+  });
+  $('var-sel').addEventListener('change', e => switchVariant(e.target.value));
+  $('var-add').addEventListener('click', () => variantDialog(true));
+  $('var-edit').addEventListener('click', () => variantDialog(false));
+  $('proj-btn').addEventListener('click', projectsDialog);
+  $('proj-name').addEventListener('click', renameProject);
+  $('save').addEventListener('click', () => save());
+  $('share').addEventListener('click', shareDialog);
+  $('export').addEventListener('click', exportFile);
+  $('import').addEventListener('click', importDialog);
+  $('undo').addEventListener('click', undo); $('redo').addEventListener('click', redo);
+  for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setMode(b.dataset.view));
+  $('fit').addEventListener('click', fitKitchen);
+  $('t-upper').addEventListener('change', e => { ui.showUpper = e.target.checked; renderItems(); });
+  $('t-tri').addEventListener('change', e => { ui.showTri = e.target.checked; renderMarks(); });
+  window.addEventListener('beforeunload', () => saveDraft());
+  onAuth(() => renderTop());
+  renderCatalog();
+
+  // Delad länk, utkast eller ett nytt kök
+  const token = new URLSearchParams(location.search).get('s');
+  let startMode = '2d';
+  if (token) {
+    try {
+      const s = await store.loadShared(token);
+      openProject({id: null, where: null, name: (s.name || 'Delat kök') + ' (kopia)', ...fromDoc(s.doc)});
+      P.dirty = true; renderTop();
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast('Ett delat kök. Spara för att behålla en egen kopia.'), 300);
+    } catch (e) { toast('Länken fungerar inte längre'); }
+  }
+  if (!P) {
+    try {
+      const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
+      if (d && d.P && d.P.room) { openProject(d.P, d.variant); P.dirty = !!d.P.dirty; startMode = d.mode || '2d'; renderTop(); }
+    } catch (e) {}
+  }
+  if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
+  setMode(startMode);
+  requestAnimationFrame(fitKitchen);
+}

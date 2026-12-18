@@ -1,0 +1,113 @@
+/* Chopper page shell: header logo, account button and footer, on top of base.css and header.css. */
+.app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app-logo {
+  overflow: hidden;
+  color: var(--persist-signal-green);
+  text-decoration: none;
+}
+.app-logo-art {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.app-wordmark {
+  font-family: var(--headings);
+  font-size: 25px;
+  line-height: 25px;
+  letter-spacing: -0.01em;
+}
+.breadcrumb .crumb-current {
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account {
+  position: relative;
+}
+.account-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--size--control-height);
+  padding: 0 var(--space--12);
+  border: var(--stroke--default) solid var(--persist-signal-green);
+  border-radius: var(--radius--medium);
+  background: transparent;
+  color: var(--persist-signal-green);
+  font-weight: 600;
+  cursor: pointer;
+}
+.account-btn:hover:not(:disabled) {
+  color: var(--persist-signal-on);
+  border-color: var(--persist-signal-on);
+}
+.account-btn img,
+.account-initial {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.account-initial {
+  display: grid;
+  place-items: center;
+  background: var(--persist-signal-green);
+  color: var(--dark--almost-black);
+  font-size: 13px;
+}
+.account-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: grid;
+  min-width: 160px;
+  padding: 6px;
+  border-radius: var(--radius--medium);
+  background: var(--dark--nassau-gray);
+  box-shadow: 0 8px 24px #0006;
+}
+.account-menu button {
+  text-align: left;
+  border: 0;
+  background: none;
+  color: var(--persist-text-bright);
+  padding: 8px 10px;
+  border-radius: var(--radius--small);
+  cursor: pointer;
+}
+.account-menu button:hover {
+  background: var(--dark--dark-slate-grey);
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space--8) var(--space--16);
+  padding: var(--space--12) var(--space--24);
+  font-size: 13px;
+  line-height: 18px;
+}
+.footer .app-version,
+.footer .muted {
+  color: var(--text-placeholder);
+}
+.header-spacer {
+  flex: 1;
+}
+@media (max-width: 767px) {
+  .hide-narrow,
+  .account-name {
+    display: none;
+  }
+}

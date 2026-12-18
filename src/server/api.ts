@@ -1,0 +1,128 @@
+/**
+ * Chopper's API, served by src/worker.ts under <mount path>/api/.
+ *
+ *   GET    api/health                 { ok, db }
+ *   GET    api/projects               the signed-in user's kitchens (no documents)
+ *   POST   api/projects               { name, doc }  -> { id, updated }
+ *   GET    api/projects/:id           { id, name, doc, updated, share }
+ *   PUT    api/projects/:id           { name, doc }  -> { updated }
+ *   DELETE api/projects/:id
+ *   POST   api/projects/:id/share     -> { token }  (the same token again if already shared)
+ *   DELETE api/projects/:id/share     the link stops working
+ *   GET    api/shared/:token          { name, doc, updated }  (no sign-in: anyone with the link)
+ *
+ * Everything but health and shared needs `Authorization: Bearer <Clerk session token>`. Rows are
+ * only ever read or changed for their owner. Writes need a bearer token, which a cross-site form
+ * can't send, so no separate CSRF check is needed.
+ */
+import type { Store } from "./store";
+
+export const MAX_DOC = 1_000_000; // bytes of JSON per kitchen
+export const MAX_PROJECTS = 200; // per user
+
+const H = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const send = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: H });
+const fail = (status: number, error: string) => send(status, { error });
+
+const rid = (n = 16) => {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
+};
+
+export interface Deps {
+  store: Store | null;
+  /** Returns the user id for the request, or null. */
+  user(request: Request): Promise<string | null>;
+  now?: () => number;
+}
+
+async function readBody(request: Request): Promise<{ name: string; doc: string } | string> {
+  const text = await request.text();
+  if (text.length > MAX_DOC + 2000) return "Köket är för stort för att sparas";
+  let o: { name?: unknown; doc?: unknown };
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return "Ogiltig JSON";
+  }
+  const name = typeof o.name === "string" ? o.name.trim().slice(0, 120) : "";
+  if (!name) return "Namn saknas";
+  const d = o.doc as { v?: unknown; room?: unknown; variants?: unknown } | undefined;
+  if (!d || typeof d !== "object" || !d.room || !Array.isArray(d.variants)) return "Köket saknar rum eller varianter";
+  const doc = JSON.stringify(d);
+  if (doc.length > MAX_DOC) return "Köket är för stort för att sparas";
+  return { name, doc };
+}
+
+export async function handleApi(request: Request, deps: Deps): Promise<Response | null> {
+  const url = new URL(request.url);
+  const m = url.pathname.match(/\/api\/(.+?)\/?$/);
+  if (!m) return null;
+  const parts = m[1].split("/").map(decodeURIComponent);
+  const method = request.method;
+  const now = deps.now ?? Date.now;
+
+  if (parts[0] === "health" && method === "GET") return send(200, { ok: true, db: !!deps.store });
+  if (!deps.store) return fail(503, "Lagringen är inte ansluten");
+  const store = deps.store;
+
+  if (parts[0] === "shared" && parts.length === 2 && method === "GET") {
+    const r = await store.byShare(parts[1]);
+    if (!r) return fail(404, "Länken fungerar inte längre");
+    return send(200, { name: r.name, doc: JSON.parse(r.doc), updated: r.updated });
+  }
+
+  if (parts[0] !== "projects") return fail(404, "Okänd adress");
+  const user = await deps.user(request);
+  if (!user) return fail(401, "Logga in för att spara i kontot");
+
+  if (parts.length === 1) {
+    if (method === "GET") {
+      const list = await store.list(user);
+      return send(200, { projects: list.map((r) => ({ id: r.id, name: r.name, updated: r.updated, shared: !!r.share })) });
+    }
+    if (method === "POST") {
+      const b = await readBody(request);
+      if (typeof b === "string") return fail(400, b);
+      if ((await store.count(user)) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök per konto`);
+      const t = now();
+      const id = rid(14);
+      await store.insert({ id, owner: user, name: b.name, doc: b.doc, share: null, created: t, updated: t });
+      return send(201, { id, updated: t });
+    }
+    return fail(405, "Metoden stöds inte");
+  }
+
+  const row = await store.get(parts[1]);
+  if (!row || row.owner !== user) return fail(404, "Köket finns inte");
+
+  if (parts.length === 2) {
+    if (method === "GET") return send(200, { id: row.id, name: row.name, doc: JSON.parse(row.doc), updated: row.updated, share: row.share });
+    if (method === "PUT") {
+      const b = await readBody(request);
+      if (typeof b === "string") return fail(400, b);
+      const t = now();
+      await store.update(row.id, user, { name: b.name, doc: b.doc, updated: t });
+      return send(200, { updated: t });
+    }
+    if (method === "DELETE") {
+      await store.remove(row.id, user);
+      return send(200, { ok: true });
+    }
+    return fail(405, "Metoden stöds inte");
+  }
+
+  if (parts.length === 3 && parts[2] === "share") {
+    if (method === "POST") {
+      const token = row.share || rid(22);
+      if (!row.share) await store.update(row.id, user, { share: token });
+      return send(200, { token });
+    }
+    if (method === "DELETE") {
+      await store.update(row.id, user, { share: null });
+      return send(200, { ok: true });
+    }
+  }
+  return fail(404, "Okänd adress");
+}

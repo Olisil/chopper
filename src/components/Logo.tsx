@@ -1,0 +1,18 @@
+/**
+ * The Chopper logo: the Nassau app symbol and the name in the heading face. It is drawn in the
+ * current text colour, which the header sets to the signal green that stays the same in light and
+ * dark mode, as the other Nassau apps' logos do. A placeholder until Chopper has a logo file.
+ */
+export const LOGO_SYMBOL =
+  "M68.21 55.4326C64.6957 53.305 61.7469 50.2808 59.6445 46.6299C57.4061 42.7522 56.2112 38.3468 56.1924 33.8164C56.1924 21.6358 46.5139 11.7588 34.5781 11.7588C22.6423 11.7588 12.9639 21.636 12.9639 33.8262V43.9717C12.9639 50.5371 18.9555 55.8642 26.3389 55.8643C23.3197 52.7831 21.8799 49.2412 21.8799 43.9717L21.8896 33.8164C21.8896 26.6655 27.5807 20.8584 34.5879 20.8584C41.5949 20.8587 47.2852 26.656 47.2852 33.8164C47.2852 45.7615 56.5933 55.4519 68.21 55.8223V67.8105H0V0H68.21V55.4326ZM35.251 26.4375C35.0951 25.7466 34.11 25.7466 33.9541 26.4375L32.7393 31.833C32.6828 32.0832 32.4866 32.2786 32.2363 32.335L26.8418 33.5498C26.1507 33.7056 26.1507 34.6908 26.8418 34.8467L32.2363 36.0615C32.4867 36.1179 32.6829 36.3141 32.7393 36.5645L33.9541 41.959C34.1099 42.6502 35.0952 42.6502 35.251 41.959L36.4658 36.5645C36.5222 36.3142 36.7176 36.118 36.9678 36.0615L42.3633 34.8467C43.0543 34.6908 43.0543 33.7056 42.3633 33.5498L36.9678 32.335C36.7177 32.2785 36.5223 32.0831 36.4658 31.833L35.251 26.4375Z";
+
+export function Logo() {
+  return (
+    <span className="app-logo-art">
+      <svg viewBox="0 0 68.21 67.81" width="25" height="25" fill="currentColor" aria-hidden focusable="false">
+        <path fillRule="evenodd" clipRule="evenodd" d={LOGO_SYMBOL} />
+      </svg>
+      <span className="app-wordmark">Chopper</span>
+    </span>
+  );
+}

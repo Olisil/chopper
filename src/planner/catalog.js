@@ -1,0 +1,58 @@
+// Catalogue of cabinets, appliances and furniture, and the style options.
+// ---------- Material och stil ----------
+export const STYLE_OPTIONS = {
+  front: [
+    ['vit','Vit matt','#EEEDE8'],['kritvit','Kritvit','#F8F7F3'],['ljusgra','Ljusgrå','#C9C7C1'],['salvia','Salviagrön','#9DAA94'],
+    ['morkgron','Mörkgrön','#3E5246'],['marin','Marinblå','#2F3E52'],['antracit','Antracit','#3A3B3D'],['ek','Ek','wood:oak'],['valnot','Valnöt','wood:walnut'],['svart','Svart','#1E1E1F']],
+  handle: [['stal','Stång, rostfri'],['svart','Stång, svart'],['massing','Knopp, mässing'],['greppl','Grepplist'],['inget','Inga (tryck)']],
+  worktop: [['kvarts','Vit kvarts','#EDEBE6'],['marmor','Marmor','marble'],['betong','Grå betong','concrete'],['ek','Ek','wood:oak'],['granit','Svart granit','#1D1D1E'],['stal','Rostfritt','steel']],
+  floor: [['ek','Ekparkett','floor:oak'],['klinker','Grå klinker','tile:#9C9C97:#8A8A85:60'],['schack','Schackrutigt','checker'],['terrazzo','Terrazzo','terrazzo']],
+  splash: [['kakel','Vitt kakel','tile:#F4F3EF:#CFCCC4:10'],['gront','Grönt kakel','tile:#6F8C77:#C9CFC6:10'],['bank','Samma som bänken','worktop'],['ingen','Ingen (vägg)','wall']],
+  wall: [['vit','Vit','#F1EFEA'],['varm','Varmvit','#EDE6DA'],['gron','Ljusgrön','#D7DED2'],['gra','Ljusgrå','#D9D8D4']],
+};
+export const DEFAULT_STYLE = {front:'vit', handle:'stal', worktop:'kvarts', floor:'ek', splash:'kakel', wall:'vit'};
+
+// ---------- Katalog ----------
+// kind styr ritning/3D, snap: wall | free | inset, need = fri yta framför (cm), tags för kontroller
+export const CATALOG = [
+  {cat:'Bänkskåp', key:'base_door', name:'Bänkskåp med dörr', kind:'base', front:'door', widths:[20,30,40,50,60,80], w:60, d:60, depths:[35,40,47,60,65], z0:0, h:90, snap:'wall', need:110},
+  {cat:'Bänkskåp', key:'base_drawers', name:'Bänkskåp med lådor', kind:'base', front:'drawers', widths:[40,50,60,80,100], w:60, d:60, depths:[35,40,47,60,65], z0:0, h:90, snap:'wall', need:110},
+  {cat:'Bänkskåp', key:'base_sink', name:'Diskbänksskåp', kind:'base', front:'sink', widths:[60,80,100], w:80, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:110},
+  {cat:'Bänkskåp', key:'base_corner', name:'Hörnskåp (dött hörn)', kind:'base', front:'blind', widths:[60,65], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:0},
+  {cat:'Bänkskåp', key:'base_filler', name:'Passbit / öppen bänk', kind:'base', front:'filler', widths:[5,10,15,20], custom:true, w:10, d:60, depths:[35,40,60,65], z0:0, h:90, snap:'wall', need:0},
+  {cat:'Bänkskåp', key:'dm', name:'Diskmaskin, integrerad', kind:'base', front:'dm', widths:[45,60], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:120, tags:['dm']},
+  {cat:'Bänkskåp', key:'oven_base', name:'Ugn under bänk', kind:'base', front:'oven', widths:[60], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:120, tags:['oven']},
+
+  {cat:'Högskåp', key:'tall_storage', name:'Högskåp förråd', kind:'tall', front:'tall', widths:[40,50,60], w:60, d:60, z0:0, h:220, snap:'wall', need:110},
+  {cat:'Högskåp', key:'tall_oven', name:'Högskåp ugn + mikro', kind:'tall', front:'oven2', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:120, tags:['oven']},
+  {cat:'Högskåp', key:'tall_fridge', name:'Integrerad kyl/frys', kind:'tall', front:'fridgefreezer', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:120, tags:['fridge']},
+  {cat:'Högskåp', key:'tall_fridge1', name:'Integrerad kyl', kind:'tall', front:'tall', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:120, tags:['fridge'], label:'Kyl'},
+  {cat:'Högskåp', key:'tall_freezer', name:'Integrerad frys', kind:'tall', front:'tall', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:110, label:'Frys'},
+  {cat:'Högskåp', key:'tall_app', name:'Apparatskåp (jalusi)', kind:'tall', front:'appliance', widths:[50,60], w:60, d:60, z0:0, h:220, snap:'wall', need:110},
+  {cat:'Högskåp', key:'fridge_free', name:'Kyl/frys fristående, rostfri', kind:'tall', front:'freefridge', widths:[60,70], w:60, d:65, z0:0, h:186, snap:'wall', need:120, tags:['fridge']},
+
+  {cat:'Väggskåp', key:'wall_door', name:'Väggskåp', kind:'wall', front:'door', widths:[30,40,50,60,80], w:60, d:35, z0:150, h:70, snap:'wall'},
+  {cat:'Väggskåp', key:'wall_glass', name:'Väggskåp med glasdörr', kind:'wall', front:'glass', widths:[40,60,80], w:60, d:35, z0:150, h:70, snap:'wall'},
+  {cat:'Väggskåp', key:'hood', name:'Köksfläkt, väggmodell', kind:'hood', widths:[60,80,90], w:80, d:50, z0:155, h:97, snap:'wall'},
+  {cat:'Väggskåp', key:'shelf_wall', name:'Öppen vägghylla', kind:'shelfwall', widths:[60,80,100,120], custom:true, w:100, d:25, z0:150, h:4, snap:'wall'},
+
+  {cat:'Vitvaror', key:'hob_bosch', name:'Fläkthäll Bosch PVQ81AH26E', kind:'hob', model:'bosch', w:80.2, d:52.2, fixed:true, z0:90, h:1, snap:'inset', tags:['hob'], minHost:60, info:'80,2 × 52,2 cm, urtag 75 × 49. Bänk minst 60 cm djup (kolfilter), 70 cm för utblås via kanal.'},
+  {cat:'Vitvaror', key:'hob_60', name:'Induktionshäll 60', kind:'hob', model:'std', w:59.2, d:52.2, fixed:true, z0:90, h:1, snap:'inset', tags:['hob']},
+  {cat:'Vitvaror', key:'sink_1', name:'Diskho 50 × 40 (1 ho)', kind:'sink', model:'single', w:54, d:54, fixed:true, z0:90, h:1, snap:'inset', tags:['sink'], info:'Ho 50 × 40, utvändigt 54 × 44 plus blandare. Passar i 60-skåp.'},
+  {cat:'Vitvaror', key:'sink_2', name:'Diskho dubbel 34 + 34', kind:'sink', model:'double', w:77, d:54, fixed:true, z0:90, h:1, snap:'inset', tags:['sink']},
+
+  {cat:'Öar och bord', key:'island', name:'Köksö / halvö', kind:'island', widths:[120,150,180,200,240,260], custom:true, w:200, d:90, depths:[60,65,90,100,120], z0:0, h:90, snap:'free', need:110},
+  {cat:'Öar och bord', key:'table_section', name:'Bordsdel 75 cm (på ö)', kind:'tabletop', widths:[100,120,160,200], custom:true, w:160, d:55, depths:[40,55,60,75], z0:0, h:75, snap:'free'},
+  {cat:'Öar och bord', key:'table_rect', name:'Bord', kind:'table', widths:[80,120,140,160,180], custom:true, w:120, d:80, depths:[70,75,80,90], z0:0, h:75, snap:'free', tags:['table']},
+  {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'roundtable', widths:[80,90,100,110,120], w:110, d:110, z0:0, h:75, snap:'free', tags:['table'], round:true},
+  {cat:'Öar och bord', key:'chair', name:'Stol', kind:'chair', widths:[45], w:45, d:45, z0:0, h:85, snap:'free', tags:['chair']},
+  {cat:'Öar och bord', key:'barstool', name:'Barstol', kind:'stool', widths:[40], w:40, d:40, z0:0, h:75, snap:'free', tags:['chair']},
+  {cat:'Öar och bord', key:'bench', name:'Kökssoffa / fönstersoffa', kind:'bench', widths:[100,120,140,160], custom:true, w:140, d:45, depths:[40,45,50,60], z0:0, h:85, snap:'wall'},
+
+  {cat:'Rum', key:'partition', name:'Vägg 8 cm', kind:'partition', widths:[30,60,100,150], custom:true, w:100, d:8, z0:0, h:252, snap:'free'},
+  {cat:'Rum', key:'door', name:'Dörr', kind:'door', widths:[60,70,80,90], custom:true, w:60, d:8, z0:0, h:210, snap:'free'},
+  {cat:'Rum', key:'shelf_pantry', name:'Skafferihylla', kind:'shelf', widths:[60,80,100], custom:true, w:90, d:30, depths:[25,30,35,40], z0:0, h:220, snap:'wall', need:60},
+  {cat:'Rum', key:'radiator', name:'Element', kind:'radiator', widths:[40,60,80,100,120,160], custom:true, w:100, d:15, z0:10, h:60, snap:'wall'},
+];
+export const CAT = Object.fromEntries(CATALOG.map(c => [c.key, c]));
+
