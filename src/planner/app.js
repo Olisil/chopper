@@ -4,7 +4,7 @@ import { R, setRoom, compileRoom, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanF
 import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats } from './core.js';
 import { MARKUP } from './markup.js';
 import * as store from '../lib/storage.ts';
-import { onAuth, currentUser, signIn, authState } from '../lib/auth.ts';
+import { peopleDialog } from './people.js';
 
 // ---------- Tillstånd ----------
 export const $ = id => document.getElementById(id);
@@ -308,14 +308,14 @@ function useTemplate(key) {
 }
 function renderRoomPanels() {
   const r = R.room, left = $('roomtools'), right = $('roomprops');
-  let h = `<h2>Rummet</h2><label>Namn<input class="input" id="r-name" value="${esc(P.room.name || '')}"></label>`;
-  h += `<div class="two"><label>Takhöjd (cm)<input class="input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
-  if (r.editable) h += `<label>Väggtjocklek (cm)<input class="input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
+  let h = `<h2>Rummet</h2><label>Namn<input class="z-input" id="r-name" value="${esc(P.room.name || '')}"></label>`;
+  h += `<div class="two"><label>Takhöjd (cm)<input class="z-input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
+  if (r.editable) h += `<label>Väggtjocklek (cm)<input class="z-input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
   h += `</div>`;
   if (r.editable) {
     h += `<p class="meta">Golvyta ${areaOf(r.floor).toFixed(1).replace('.', ',')} m² · ${r.floor.length} väggar</p>`;
-    h += `<h2>Lägg till i markerad vägg</h2><div class="tool-row"><button class="btn btn-small" data-add="window">Fönster</button><button class="btn btn-small" data-add="door">Dörr</button><button class="btn btn-small" data-add="opening">Öppning</button></div>`;
-    h += `<div class="tool-row"><button class="btn btn-small" id="r-split"${rsel?.type === 'edge' ? '' : ' disabled'}>Dela väggen</button></div>`;
+    h += `<h2>Lägg till i markerad vägg</h2><div class="tool-row"><button class="z-tool" data-add="window">Fönster</button><button class="z-tool" data-add="door">Dörr</button><button class="z-tool" data-add="opening">Öppning</button></div>`;
+    h += `<div class="tool-row"><button class="z-tool" id="r-split"${rsel?.type === 'edge' ? '' : ' disabled'}>Dela väggen</button></div>`;
     h += `<p class="hint">Dra i en vägg för att flytta den. Klicka på ett mått för att skriva in längden. Dra fönster och dörrar längs väggen. <b>Dela väggen</b> gör ett hack: dra sedan i ena halvan.</p>`;
   } else {
     h += `<p class="info">Rummet är en inläst ritning. Det kan inte formas om här, men takhöjd och bröstningar går att ändra. Börja från en mall för att rita ett eget rum.</p>`;
@@ -326,18 +326,18 @@ function renderRoomPanels() {
   let q = '';
   if (r.editable && rsel?.type === 'edge') {
     const e = edgesOf(P.room.floor)[rsel.i];
-    q += `<div class="ph"><strong>Vägg ${rsel.i + 1}</strong><span>Insidan av väggen</span></div><label>Längd (cm)<input class="input" type="number" id="e-len" min="20" step="1" value="${Math.round(e.L)}"></label><p class="hint">Längden ändras genom att väggen efter den flyttas.</p>`;
+    q += `<div class="ph"><strong>Vägg ${rsel.i + 1}</strong><span>Insidan av väggen</span></div><label>Längd (cm)<input class="z-input" type="number" id="e-len" min="20" step="1" value="${Math.round(e.L)}"></label><p class="hint">Längden ändras genom att väggen efter den flyttas.</p>`;
     const hs = (P.room.holes || []).filter(x => x.edge === rsel.i);
     if (hs.length) q += `<p class="meta">${hs.map(x => esc(x.name)).join(', ')}</p>`;
   } else if (rsel?.type === 'hole') {
     const hh = P.room.holes.find(x => x.id === rsel.id), e = edgesOf(P.room.floor)[hh.edge];
     q += `<div class="ph"><strong>${esc(hh.name)}</strong><span>På vägg ${hh.edge + 1}, ${Math.round(e.L)} cm lång</span></div>`;
-    q += `<label>Namn<input class="input" id="h-name" value="${esc(hh.name)}"></label>`;
+    q += `<label>Namn<input class="z-input" id="h-name" value="${esc(hh.name)}"></label>`;
     q += `<label>Typ<select id="h-type">${Object.entries(HOLE_TYPES).map(([k, v]) => `<option value="${k}"${k === hh.type ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>`;
-    q += `<div class="two"><label>Bredd (cm)<input class="input" type="number" id="h-w" min="30" max="${Math.round(e.L)}" value="${Math.round(hh.w)}"></label><label>Från hörnet (cm)<input class="input" type="number" id="h-t" min="0" max="${Math.round(e.L - hh.w)}" value="${Math.round(hh.t)}"></label></div>`;
-    q += `<div class="two">${hh.type === 'window' ? `<label>Bröstning (cm)<input class="input" type="number" id="h-sill" min="0" max="200" value="${hh.sill ?? 90}"></label>` : ''}<label>Överkant (cm)<input class="input" type="number" id="h-head" min="100" max="${R.room.height}" value="${hh.head ?? 210}"></label></div>`;
+    q += `<div class="two"><label>Bredd (cm)<input class="z-input" type="number" id="h-w" min="30" max="${Math.round(e.L)}" value="${Math.round(hh.w)}"></label><label>Från hörnet (cm)<input class="z-input" type="number" id="h-t" min="0" max="${Math.round(e.L - hh.w)}" value="${Math.round(hh.t)}"></label></div>`;
+    q += `<div class="two">${hh.type === 'window' ? `<label>Bröstning (cm)<input class="z-input" type="number" id="h-sill" min="0" max="200" value="${hh.sill ?? 90}"></label>` : ''}<label>Överkant (cm)<input class="z-input" type="number" id="h-head" min="100" max="${R.room.height}" value="${hh.head ?? 210}"></label></div>`;
     if (hh.type === 'door') q += `<label class="check"><input type="checkbox" id="h-flip"${hh.flip ? ' checked' : ''}> Gångjärn på andra sidan</label>`;
-    q += `<div class="tool-row"><button class="btn btn-small btn-danger" id="h-del">Ta bort</button></div>`;
+    q += `<div class="tool-row"><button class="z-btn z-btn-danger z-btn-sm" id="h-del">Ta bort</button></div>`;
   } else {
     q += `<p class="hint">${r.editable ? 'Klicka på en vägg, ett fönster eller en dörr för att ändra det.' : 'Den inlästa ritningen har dessa fönster och öppningar:'}</p>`;
     if (!r.editable) q += `<ul class="plain">${r.windows.map(w => `<li>${esc(w.name)}</li>`).join('')}${r.openings.map(o => `<li>${esc(o.name)}</li>`).join('')}</ul>`;
@@ -547,9 +547,9 @@ function renderProps() {
   }
   if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['door','drawers','sink','blind','filler'], it.front || def.front, v => ({door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-  h += `<label>Vridning<span class="row"><button id="p-rl" class="btn btn-small" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="btn btn-small" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
+  h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
-  h += `<div class="row"><button id="p-dup" class="btn btn-small">Duplicera</button><button id="p-del" class="btn btn-small btn-danger">Ta bort</button></div>`;
+  h += `<div class="row"><button id="p-dup" class="z-tool">Duplicera</button><button id="p-del" class="z-btn z-btn-danger z-btn-sm">Ta bort</button></div>`;
   box.innerHTML = h;
   const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
   on('p-wsel', 'change', e => setProp(it.id, {w: +e.target.value}));
@@ -572,7 +572,7 @@ function renderChecks() {
 function renderStylePanel() {
   const names = {front:'Luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
   $('style').innerHTML = Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${V.style[k] === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`).join('')
-    + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
+    + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="z-input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
 }
 
 // ---------- Kök och varianter ----------
@@ -582,8 +582,7 @@ function renderTop() {
   $('proj-name').textContent = P.name || 'Namnlöst kök';
   $('var-sel').innerHTML = P.variants.map(v => `<option value="${esc(v.id)}">${esc(v.id === V.id ? V.name : v.name)}</option>`).join('');
   $('var-sel').value = V.id;
-  const where = P.where === 'cloud' ? 'i ditt konto' : P.where === 'local' ? 'i webbläsaren' : '';
-  $('save-state').textContent = P.dirty ? (P.id ? 'Ändrat' : 'Inte sparat') : (P.id ? `Sparat ${where}` : '');
+  $('save-state').textContent = P.dirty ? (P.id ? 'Osparade ändringar' : 'Inte sparat') : (P.id ? 'Sparat' : '');
   $('save-state').className = 'save-state' + (P.dirty ? ' dirty' : '');
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('var-note').textContent = V.note || '';
@@ -594,8 +593,8 @@ function switchVariant(id) {
   loadVariant(v); saveDraft();
 }
 function variantDialog(isNew) {
-  openModal(isNew ? 'Ny variant' : 'Variant', `<label>Namn<input class="input" id="m-name" value="${esc(isNew ? `Variant ${P.variants.length + 1}` : V.name)}" required></label>`
-    + (isNew ? `<label>Börja med<select id="m-from"><option value="copy">En kopia av ${esc(V.name)}</option><option value="empty">Bara rummet</option></select></label>` : `<label>Ritad av<input class="input" id="m-author" value="${esc(V.author || '')}" placeholder="Namn"></label><label>Kommentar<textarea id="m-note" rows="3">${esc(V.note || '')}</textarea></label>`),
+  openModal(isNew ? 'Ny variant' : 'Variant', `<label>Namn<input class="z-input" id="m-name" value="${esc(isNew ? `Variant ${P.variants.length + 1}` : V.name)}" required></label>`
+    + (isNew ? `<label>Börja med<select id="m-from"><option value="copy">En kopia av ${esc(V.name)}</option><option value="empty">Bara rummet</option></select></label>` : `<label>Ritad av<input class="z-input" id="m-author" value="${esc(V.author || '')}" placeholder="Namn"></label><label>Kommentar<textarea id="m-note" rows="3">${esc(V.note || '')}</textarea></label>`),
     isNew ? [['Avbryt', null], ['Skapa', m => {
       stash();
       const name = m.querySelector('#m-name').value.trim() || 'Ny variant';
@@ -612,20 +611,19 @@ function variantDialog(isNew) {
     }]]);
 }
 function docOf() { stash(); return {v: 1, room: P.room, variants: P.variants}; }
-async function save(asCopy) {
+async function save() {
   if (!P) return;
   const btn = $('save'); btn.disabled = true;
   try {
-    const target = asCopy ? null : P.where;
-    const r = await store.saveProject({id: asCopy ? null : P.id, name: P.name, doc: docOf(), where: target});
-    P.id = r.id; P.where = r.where; P.dirty = false; renderTop(); saveDraft();
-    toast(r.where === 'cloud' ? 'Sparat i ditt konto' : 'Sparat i webbläsaren');
+    const r = await store.saveProject({id: P.id, name: P.name, doc: docOf()});
+    P.id = r.id; P.where = 'cloud'; P.dirty = false; renderTop(); saveDraft();
+    toast('Sparat i ditt konto');
   } catch (e) {
     toast('Kunde inte spara: ' + e.message);
   } finally { btn.disabled = false; }
 }
 function renameProject() {
-  openModal('Köket', `<label>Namn på köket<input class="input" id="m-name" value="${esc(P.name || '')}" required></label>`, [['Avbryt', null], ['Spara', m => { P.name = m.querySelector('#m-name').value.trim() || P.name; markDirty(); }]]);
+  openModal('Köket', `<label>Namn på köket<input class="z-input" id="m-name" value="${esc(P.name || '')}" required></label>`, [['Avbryt', null], ['Spara', m => { P.name = m.querySelector('#m-name').value.trim() || P.name; markDirty(); }]]);
 }
 function confirmLeave(then) {
   if (!P?.dirty) return then();
@@ -633,26 +631,39 @@ function confirmLeave(then) {
 }
 async function projectsDialog() {
   openModal('Mina kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
-  const L = await store.listProjects();
+  let list;
+  try { list = await store.listProjects(); } catch (e) { list = null; var err = e.message; }
   const m = $('modal'); if (!m.open) return;
-  const row = p => `<li><button class="linkish" data-open="${esc(p.id)}" data-where="${p.where}"><b>${esc(p.name)}</b><small>${fmtDate(p.updated)}${p.shared ? ' · delat' : ''}</small></button>${p.where === 'local' && L.cloud ? `<button class="btn btn-small" data-move="${esc(p.id)}">Flytta till kontot</button>` : ''}<button class="btn btn-small btn-quiet" data-del="${esc(p.id)}" data-where="${p.where}" aria-label="Ta bort ${esc(p.name)}">Ta bort</button></li>`;
-  let h = '';
-  if (L.cloud) h += `<h3>I ditt konto</h3>${L.cloud.length ? `<ul class="plist">${L.cloud.map(row).join('')}</ul>` : '<p class="hint">Inga kök sparade än.</p>'}`;
-  else if (currentUser()) h += `<p class="info">Kontot svarar inte just nu${L.cloudError ? ` (${esc(L.cloudError)})` : ''}. Det du sparar hamnar i webbläsaren så länge.</p>`;
-  else h += `<p class="info">${authState() === 'unavailable' ? 'Inloggning fungerar på nassau.se.' : '<button class="btn btn-small btn-secondary" id="m-signin">Logga in</button> för att spara köken i ditt Nassau-konto och dela dem med en länk.'}</p>`;
-  if (L.local.length) h += `<h3>I den här webbläsaren</h3><ul class="plist">${L.local.map(row).join('')}</ul>`;
-  m.querySelector('.mbody').innerHTML = h;
+  const row = p => `<li><button class="linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><small>${fmtDate(p.updated)}${p.shared ? ' · delat med länk' : ''}${P.id === p.id ? ' · öppet nu' : ''}</small></button><button class="z-tool" data-del="${esc(p.id)}" aria-label="Ta bort ${esc(p.name)}">Ta bort</button></li>`;
+  m.querySelector('.mbody').innerHTML = list === null ? `<p class="info">Köken kunde inte hämtas (${esc(err)}).</p>`
+    : list.length ? `<ul class="plist">${list.map(row).join('')}</ul>` : '<p class="hint">Inga sparade kök än. Det du sparar hamnar här.</p>';
   const btns = m.querySelector('.row.end');
-  btns.insertAdjacentHTML('afterbegin', '<button type="button" class="btn" id="m-import">Läs in fil…</button><button type="button" class="btn btn-primary" id="m-new">Nytt kök</button>');
+  btns.insertAdjacentHTML('afterbegin', '<button type="button" class="z-btn z-btn-secondary" id="m-import">Läs in fil…</button><button type="button" class="z-btn z-btn-secondary" id="m-new">Nytt kök</button>');
   m.querySelector('#m-new').onclick = () => { m.close(); confirmLeave(newDialog); };
   m.querySelector('#m-import').onclick = () => { m.close(); importDialog(); };
-  m.querySelector('#m-signin')?.addEventListener('click', () => { m.close(); signIn(); });
   m.querySelector('.mbody').addEventListener('click', async e => {
-    const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]'), mv = e.target.closest('[data-move]');
-    if (o) { m.close(); confirmLeave(async () => { try { const p = await store.loadProject(o.dataset.open, o.dataset.where); openProject({id: p.id, where: p.where, name: p.name, ...fromDoc(p.doc), share: p.share}); setMode('2d'); saveDraft(); } catch (err) { toast('Kunde inte öppna: ' + err.message); } }); }
-    if (d) { m.close(); openModal('Ta bort köket?', '<p>Köket och alla dess varianter tas bort. Det går inte att ångra.</p>', [['Avbryt', null], ['Ta bort', async () => { try { await store.deleteProject(d.dataset.del, d.dataset.where); if (P.id === d.dataset.del) { P.id = null; P.where = null; P.dirty = true; renderTop(); } toast('Borttaget'); } catch (err) { toast('Kunde inte ta bort: ' + err.message); } projectsDialog(); }]]); }
-    if (mv) { try { const p = await store.loadProject(mv.dataset.move, 'local'); const r = await store.saveProject({id: null, name: p.name, doc: p.doc, where: 'cloud'}); await store.deleteProject(p.id, 'local'); if (P.id === p.id) { P.id = r.id; P.where = 'cloud'; renderTop(); } toast('Flyttat till kontot'); projectsDialog(); } catch (err) { toast('Kunde inte flytta: ' + err.message); } }
+    const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
+    if (o) { m.close(); confirmLeave(() => openSaved(o.dataset.open)); }
+    if (d) { m.close(); openModal('Ta bort köket?', '<p>Köket och alla dess varianter tas bort. Det går inte att ångra.</p>', [['Avbryt', null], ['Ta bort', async () => { try { await store.deleteProject(d.dataset.del); if (P.id === d.dataset.del) { P.id = null; P.dirty = true; renderTop(); } toast('Borttaget'); } catch (err) { toast('Kunde inte ta bort: ' + err.message); } projectsDialog(); }]]); }
   });
+}
+async function openSaved(id) {
+  try {
+    const p = await store.loadProject(id);
+    openProject({id: p.id, where: 'cloud', name: p.name, ...fromDoc(p.doc), share: p.share}); setMode('2d'); saveDraft();
+  } catch (err) { toast('Kunde inte öppna: ' + err.message); }
+}
+// Kökmenyn i sidhuvudet: senaste köken och det man gör med ett kök.
+async function renderProjMenu() {
+  const menu = $('proj-menu');
+  const head = `<div class="z-menu-label">Kök</div><div id="pm-list"><a class="muted">Hämtar…</a></div><div class="z-menu-sep"></div>
+    <a href="#" data-act="all">Alla kök…</a><a href="#" data-act="new">+ Nytt kök</a><div class="z-menu-sep"></div>
+    <a href="#" data-act="rename">Byt namn på köket…</a><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
+  menu.innerHTML = head;
+  try {
+    const list = (await store.listProjects()).slice(0, 8);
+    $('pm-list').innerHTML = list.length ? list.map(p => `<a href="#" data-open="${esc(p.id)}"${P.id === p.id ? ' aria-current="true"' : ''}>${esc(p.name)}<small class="muted">${fmtDate(p.updated)}</small></a>`).join('') : '<a class="muted">Inga sparade kök än</a>';
+  } catch (e) { $('pm-list').innerHTML = `<a class="muted">Kunde inte hämta köken</a>`; }
 }
 function fromDoc(doc) {
   const room = doc.room || TEMPLATES[0].make();
@@ -660,7 +671,7 @@ function fromDoc(doc) {
   return {room, variants};
 }
 function newDialog() {
-  openModal('Nytt kök', `<p class="hint">Välj en form att börja från. Mått, fönster och dörrar ändrar du sedan i läget <b>Rum</b>.</p><label>Namn på köket<input class="input" id="m-name" value="Mitt kök"></label><div class="tpl" id="m-tpl">${TEMPLATES.map((t, i) => `<button type="button" class="card tplc${i === 0 ? ' on' : ''}" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`,
+  openModal('Nytt kök', `<p class="hint">Välj en form att börja från. Mått, fönster och dörrar ändrar du sedan i läget <b>Rum</b>.</p><label>Namn på köket<input class="z-input" id="m-name" value="Mitt kök"></label><div class="tpl" id="m-tpl">${TEMPLATES.map((t, i) => `<button type="button" class="card tplc${i === 0 ? ' on' : ''}" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`,
     [['Avbryt', null], ['Skapa', m => {
       const key = m.querySelector('.tplc.on')?.dataset.tpl || 'rect';
       const p = newProject(key); p.name = m.querySelector('#m-name').value.trim() || 'Mitt kök'; p.room.name = p.name;
@@ -690,17 +701,11 @@ function importDialog() {
   $('m-file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) $('m-json').value = await f.text(); });
 }
 async function shareDialog() {
-  if (!currentUser()) {
-    return openModal('Dela köket', `<p>Logga in med ditt Nassau-konto för att dela köket med en länk. Den som får länken kan titta och spara en egen kopia, men inte ändra i ditt.</p>${authState() === 'unavailable' ? '<p class="hint">Inloggning fungerar på nassau.se.</p>' : ''}`, [['Avbryt', null], ...(authState() === 'unavailable' ? [] : [['Logga in', () => signIn()]])]);
-  }
-  if (P.where !== 'cloud' || P.dirty || !P.id) {
-    await save(P.where === 'local');
-    if (P.where !== 'cloud') return;
-  }
+  if (!P.id || P.dirty) { await save(); if (!P.id || P.dirty) return; }
   try {
     const token = await store.shareProject(P.id), url = store.shareUrl(token);
     P.share = token;
-    openModal('Dela köket', `<p class="hint">Alla med länken kan se köket som det är sparat och spara en egen kopia.</p><input class="input" id="m-url" readonly value="${esc(url)}">`,
+    openModal('Dela köket', `<p class="hint">Den som har tillgång till Chopper och får länken kan se köket som det är sparat och spara en egen kopia. Ditt kök ändras inte. Bjud in personer under <b>Personer</b> (administratörer).</p><input class="z-input" id="m-url" readonly value="${esc(url)}">`,
       [['Sluta dela', async () => { try { await store.unshareProject(P.id); P.share = null; toast('Länken fungerar inte längre'); } catch (e) { toast('Kunde inte: ' + e.message); } }], ['Stäng', null], ['Kopiera länken', async () => { try { await navigator.clipboard.writeText(url); toast('Länken är kopierad'); } catch (e) { toast('Markera länken och kopiera'); } }]]);
     setTimeout(() => $('m-url')?.select(), 50);
   } catch (e) { toast('Kunde inte dela: ' + e.message); }
@@ -710,7 +715,7 @@ async function shareDialog() {
 export function openModal(title, html, buttons) {
   const m = $('modal');
   if (m.open) m.close();
-  m.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="mbody">${html}</div><div class="row end">${buttons.map(([t], i) => `<button class="btn${i === buttons.length - 1 ? ' btn-primary' : ''}" value="${i}">${esc(t)}</button>`).join('')}</div></form>`;
+  m.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="mbody">${html}</div><div class="row end">${buttons.map(([t], i) => `<button class="z-btn ${i === buttons.length - 1 ? 'z-btn-primary' : 'z-btn-secondary'}" value="${i}">${esc(t)}</button>`).join('')}</div></form>`;
   m.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const i = +(e.submitter?.value ?? buttons.length - 1); m.close(); const f = buttons[i]?.[1]; if (f) f(m); });
   m.showModal();
 }
@@ -721,7 +726,7 @@ export function toast(t) { const el = $('toast'); el.textContent = t; el.classLi
 async function setMode(m) {
   mode = m;
   $('ch').dataset.mode = m;
-  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === m);
+  for (const b of document.querySelectorAll('[data-view]')) { b.setAttribute('aria-pressed', b.dataset.view === m); if (b.dataset.view === m) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   renderItems(); renderEdit();
   if (m === 'room') renderRoomPanels();
   if (m === '3d') {
@@ -734,8 +739,9 @@ async function setMode(m) {
 }
 
 // ---------- Start ----------
-export async function start(root) {
-  root.innerHTML = MARKUP;
+export async function start(root, ctx) {
+  root.innerHTML = MARKUP(ctx.services);
+  try { ctx.mountUserButton($('user-btn')); } catch (e) {}
   svg = $('plan');
   wirePlan(); wireRoomPanels();
   document.addEventListener('keydown', onKey);
@@ -755,19 +761,22 @@ export async function start(root) {
   $('var-sel').addEventListener('change', e => switchVariant(e.target.value));
   $('var-add').addEventListener('click', () => variantDialog(true));
   $('var-edit').addEventListener('click', () => variantDialog(false));
-  $('proj-btn').addEventListener('click', projectsDialog);
-  $('proj-name').addEventListener('click', renameProject);
+  $('proj-scope').addEventListener('toggle', e => { if (e.target.open) renderProjMenu(); });
+  $('proj-menu').addEventListener('click', e => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault(); $('proj-scope').open = false;
+    if (a.dataset.open) { if (a.dataset.open !== P.id) confirmLeave(() => openSaved(a.dataset.open)); return; }
+    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile})[a.dataset.act]?.();
+  });
+  $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc}));
   $('save').addEventListener('click', () => save());
   $('share').addEventListener('click', shareDialog);
-  $('export').addEventListener('click', exportFile);
-  $('import').addEventListener('click', importDialog);
   $('undo').addEventListener('click', undo); $('redo').addEventListener('click', redo);
   for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setMode(b.dataset.view));
   $('fit').addEventListener('click', fitKitchen);
   $('t-upper').addEventListener('change', e => { ui.showUpper = e.target.checked; renderItems(); });
   $('t-tri').addEventListener('change', e => { ui.showTri = e.target.checked; renderMarks(); });
   window.addEventListener('beforeunload', () => saveDraft());
-  onAuth(() => renderTop());
   renderCatalog();
 
   // Delad länk, utkast eller ett nytt kök

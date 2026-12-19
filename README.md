@@ -1,6 +1,6 @@
 # Chopper
 
-Plan a kitchen in the browser, as a page on nassau.se (`/chopper`). Draw the room, place
+Plan a kitchen in the browser, as an app on nassau.se (`/chopper`) for invited people. Draw the room, place
 cabinets, appliances and furniture from a catalogue, and get checks as you go: collisions, free
 space in front of cabinets, landing space by the hob and sink, the work triangle, windows,
 radiators and passages. The 3D view renders the kitchen photoreal in the browser with a path
@@ -16,12 +16,22 @@ tracer (three.js and three-gpu-pathtracer), no plugin.
 
 The UI is Swedish for now.
 
-## Saving and sharing
+## Sign-in, access and saving
 
-Not signed in, kitchens are kept in the browser (`localStorage`). Signed in with the Nassau
-account (the same Clerk instance as Probe, `clerk.nassau.se`), they are kept in the app's SQLite
-database and can be shared with a link: anyone with the link can look and save their own copy.
-**Export** and **Import** move a kitchen as a `.chopper.json` file.
+Chopper is closed: you sign in with the Nassau account (the same Clerk sign-in as Probe, with Google
+or an email code), and only people with access to Chopper get in. **Probe is the hub**: it keeps who
+has access (`service_access` in Probe's database) and runs the invitations. Chopper asks
+`https://probe.nassau.se/app/api/services` with the person's sign-in token, from the browser to decide
+what to show and from the worker before every save (`src/server/access.ts`, cached for a minute).
+
+- The service owner in Probe is always an admin. Admins see **Personer** in the header: invite by email
+  (member or admin), change roles, remove people. People who already have a Probe account get access
+  at once; others get it the first time they sign in with the invited address.
+- People with Chopper get a Chopper card on Probe's start page and in the service switcher (the
+  "waffle"), next to Probe and Viztus Studio. Chopper's header has the same switcher.
+- Kitchens are kept in the account (the app's SQLite database). **Dela** makes a link that anyone
+  with access to Chopper can open and save as their own copy. **Export** and **Import** (in the
+  kitchen menu) move a kitchen as a `.chopper.json` file.
 
 A room can also be a ready-made drawing (`room.raw` in the file: wall polygons, windows,
 openings, areas). Such rooms are shown as they are and can't be reshaped in the room editor.
@@ -30,12 +40,12 @@ Personal kitchens are never part of this repository; `*.chopper.json` is ignored
 ## Run locally
 
     npm install
-    npm run dev        # http://localhost:5173, API on an in-memory store
+    npm run dev        # http://localhost:5173: a pretend admin, API on an in-memory store
     npm test           # API, token check and room geometry
     npm run typecheck
 
-Node 22+. Sign-in only works on nassau.se (Clerk production keys); elsewhere the app keeps
-everything in the browser.
+Node 22+. Sign-in only works on nassau.se (Clerk production keys). On localhost the app skips
+sign-in and Probe and pretends you are an admin.
 
 ## Deploy (Webflow Cloud)
 
@@ -59,6 +69,6 @@ No secrets are needed: the worker checks Clerk session tokens against the instan
 | POST | `api/projects` | `{name, doc}` → `{id}` |
 | GET / PUT / DELETE | `api/projects/:id` | owner only |
 | POST / DELETE | `api/projects/:id/share` | make or stop a share link |
-| GET | `api/shared/:token` | a shared kitchen, no sign-in |
+| GET | `api/shared/:token` | a shared kitchen, for anyone with access |
 
 Max 200 kitchens per account and 1 MB per kitchen.

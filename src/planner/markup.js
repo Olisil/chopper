@@ -1,31 +1,44 @@
-// The planner's own markup, inserted under the Nassau header.
-export const MARKUP = `
+// The planner: a Probe-style header (service switcher, kitchen menu, modes, save, people, account),
+// a toolbar for variants and undo, and the catalogue, drawing and properties below.
+import { waffle, chopperMark, themeButton, ICONS } from './shell.js';
+
+export const MARKUP = (services) => `
 <div id="ch" class="ch" data-mode="2d">
-  <div class="ch-bar">
-    <div class="ch-proj">
-      <button class="btn btn-small" id="proj-btn" title="Öppna, skapa eller ta bort kök">Mina kök</button>
-      <button class="proj-name" id="proj-name" title="Byt namn på köket"></button>
-      <select id="var-sel" aria-label="Variant"></select>
-      <button class="btn btn-small btn-quiet" id="var-edit" title="Namn, kommentar, ta bort">Ändra</button>
-      <button class="btn btn-small btn-quiet" id="var-add" title="Ny variant">+ Variant</button>
-      <span id="save-state" class="save-state"></span>
-    </div>
-    <div class="ch-actions">
-      <button class="btn btn-small btn-quiet" id="undo" title="Ångra (Ctrl+Z)">Ångra</button>
-      <button class="btn btn-small btn-quiet" id="redo" title="Gör om (Ctrl+Shift+Z)">Gör om</button>
-      <button class="btn btn-small btn-secondary" id="save" title="Spara (Ctrl+S)">Spara</button>
-      <button class="btn btn-small" id="share">Dela</button>
-      <button class="btn btn-small btn-quiet" id="export" title="Spara köket som en fil">Exportera</button>
-      <button class="btn btn-small btn-quiet" id="import" title="Läs in ett kök eller en variant från fil">Importera</button>
-      <span class="segmented modes" role="group" aria-label="Läge">
-        <button class="seg" data-view="room" aria-pressed="false">Rum</button><button class="seg" data-view="2d" aria-pressed="true">Plan</button><button class="seg" data-view="3d" aria-pressed="false" title="3D och fotorealistisk rendering">3D</button>
-      </span>
-    </div>
+  <header class="z-app-header ch-header">
+    ${waffle(services)}
+    <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperMark()}<span class="ch-word">Chopper</span><span class="ch-tag">by Nassau</span></a>
+    <div class="z-divider" aria-hidden="true"></div>
+    <details class="z-scope project" id="proj-scope">
+      <summary><span class="ch-proj-ico" aria-hidden="true">${ICONS.plan}</span><span id="proj-name"></span></summary>
+      <div class="z-scope-menu" role="menu" id="proj-menu"></div>
+    </details>
+    <nav class="z-tabs" aria-label="Läge">
+      <button class="z-tab" data-view="room" aria-pressed="false">${ICONS.room}<span class="z-tab-label">Rum</span></button>
+      <button class="z-tab" data-view="2d" aria-pressed="true">${ICONS.plan}<span class="z-tab-label">Plan</span></button>
+      <button class="z-tab" data-view="3d" aria-pressed="false">${ICONS['3d']}<span class="z-tab-label">3D och rendering</span></button>
+    </nav>
+    <div class="z-spacer"></div>
+    <span id="save-state" class="save-state"></span>
+    <button class="z-btn z-btn-secondary z-btn-sm" id="share">Dela</button>
+    <button class="z-btn z-btn-primary z-btn-sm" id="save" title="Spara (Ctrl+S)">Spara</button>
+    ${services.services.chopper === 'admin' ? `<button class="z-chip z-admin-link" id="people" title="Vem som har tillgång till Chopper">${ICONS.people}Personer</button>` : ''}
+    ${themeButton()}
+    <div id="user-btn" class="ch-user"></div>
+  </header>
+  <div class="ch-toolbar">
+    <label class="ch-var"><span>Variant</span><select id="var-sel" aria-label="Variant"></select></label>
+    <button class="z-tool" id="var-edit" title="Namn, kommentar, ta bort">Ändra</button>
+    <button class="z-tool" id="var-add" title="Ny variant">+ Ny variant</button>
+    <span class="ch-sep" aria-hidden="true"></span>
+    <button class="z-tool icon" id="undo" title="Ångra (Ctrl+Z)" aria-label="Ångra">${ICONS.undo}</button>
+    <button class="z-tool icon" id="redo" title="Gör om (Ctrl+Shift+Z)" aria-label="Gör om">${ICONS.redo}</button>
+    <span class="ch-sep" aria-hidden="true"></span>
+    <span id="var-note" class="ch-note"></span>
   </div>
   <main class="ch-main">
     <aside id="cat" class="ch-panel" aria-label="Katalog">
       <div class="only-plan">
-        <input id="cat-q" class="input" type="search" placeholder="Sök i katalogen" aria-label="Sök i katalogen">
+        <input id="cat-q" class="z-input" type="search" placeholder="Sök i katalogen" aria-label="Sök i katalogen">
         <div id="cat-list"></div>
       </div>
       <div class="only-room" id="roomtools"></div>
@@ -36,7 +49,7 @@ export const MARKUP = `
         <g id="g-room"></g><g id="g-items"></g><g id="g-marks"></g><g id="g-edit"></g>
       </svg>
       <div class="tools">
-        <button class="btn btn-small" id="fit">Visa köket</button>
+        <button class="z-tool" id="fit">Visa köket</button>
         <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label>
         <label class="only-plan"><input type="checkbox" id="t-tri" checked> Arbetstriangel</label>
       </div>
@@ -49,8 +62,8 @@ export const MARKUP = `
             <select id="pt-q" aria-label="Kvalitet"><option value="fast">Snabb</option><option value="normal" selected>Normal</option><option value="hog">Hög</option></select>
             <label title="Exponering" class="inl">Ljushet <input id="pt-exp" type="range" min="0.5" max="2" step="0.05" value="1"></label>
             <label class="inl"><input type="checkbox" id="pt-dn" checked> Brusreducering</label>
-            <button class="btn btn-small btn-primary" id="pt-go">Rendera</button>
-            <button class="btn btn-small" id="pt-save">Spara bild</button>
+            <button class="z-btn z-btn-primary z-btn-sm" id="pt-go">Rendera</button>
+            <button class="z-btn z-btn-secondary z-btn-sm" id="pt-save">Spara bild</button>
           </div>
         </div>
         <div id="v3-status"></div>
@@ -63,7 +76,6 @@ export const MARKUP = `
         <h2>Kontroller <span id="chk-sum" class="pill"></span></h2>
         <ul id="chk-list"></ul>
         <h2>Variant</h2>
-        <p id="var-note"></p>
         <div id="stats"></div>
         <h2>Stil</h2>
         <div id="style"></div>

@@ -1,5 +1,4 @@
 import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 
 // "0.1.0" shows as "0.1"; a patch number shows only when it is not 0 (as in the other Nassau apps).
@@ -37,7 +36,7 @@ function devApi(): Plugin {
 
 // No `base` here on purpose: Webflow Cloud sets it at build time from the mount path.
 export default defineConfig({
-  plugins: [react(), devApi()],
+  plugins: [devApi()],
   define: { __APP_VERSION__: JSON.stringify(version) },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
 });

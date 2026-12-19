@@ -455,7 +455,7 @@ export async function import3D() {
     const far = corners.sort((a, b) => Math.hypot(b[0] - ref[0], b[1] - ref[1]) - Math.hypot(a[0] - ref[0], a[1] - ref[1]))[0];
     if (far) V2.horn = {name: 'Från hörnet', pos: [(far[0] + Math.sign(cx / M - far[0]) * 35) * M, 1.6, (far[1] + Math.sign(cz / M - far[1]) * 35) * M], tgt: [cx, 1.0, cz], ceil: true};
     VIEWS = V2;
-    $('cams').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button class="btn btn-small" data-cam="${k}">${v.name}</button>`).join('');
+    $('cams').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button class="z-tool" data-cam="${k}">${v.name}</button>`).join('');
   }
   let curView = 'over';
   function goView(k) {

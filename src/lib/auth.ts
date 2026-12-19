@@ -9,6 +9,9 @@ export const CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsubmFzc2F1LnNlJA";
 export const CLERK_FRONTEND = "https://clerk.nassau.se";
 const SRC = `${CLERK_FRONTEND}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
 
+/** Local development (localhost): no Clerk, a pretend admin, and the dev API in vite.config.ts. */
+export const DEV_MODE = typeof location !== "undefined" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+
 export interface User {
   id: string;
   name: string;
@@ -23,12 +26,17 @@ interface ClerkLike {
   addListener(f: () => void): () => void;
   openSignIn(opts?: unknown): void;
   openUserProfile(opts?: unknown): void;
+  mountSignIn(el: HTMLElement, opts?: unknown): void;
+  mountSignUp(el: HTMLElement, opts?: unknown): void;
+  unmountSignIn(el: HTMLElement): void;
+  unmountSignUp(el: HTMLElement): void;
+  mountUserButton(el: HTMLElement, opts?: unknown): void;
   signOut(): Promise<void>;
 }
 
 let clerk: ClerkLike | null = null;
 let ready: Promise<ClerkLike | null> | null = null;
-let state: "loading" | "ready" | "unavailable" = "loading";
+let state: "loading" | "ready" | "unavailable" | "dev" = "loading";
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
@@ -37,6 +45,11 @@ const onNassau = () => /(^|\.)nassau\.se$/.test(location.hostname);
 export function loadAuth(): Promise<ClerkLike | null> {
   if (ready) return ready;
   ready = new Promise((resolve) => {
+    if (DEV_MODE) {
+      state = "dev";
+      emit();
+      return resolve(null);
+    }
     if (!onNassau()) {
       state = "unavailable";
       emit();
@@ -75,12 +88,14 @@ export function loadAuth(): Promise<ClerkLike | null> {
 export const authState = () => state;
 
 export function currentUser(): User | null {
+  if (state === "dev") return { id: "dev", name: "Utvecklare", image: null };
   const u = clerk?.user;
   if (!u) return null;
   return { id: u.id, name: u.fullName || u.firstName || u.username || u.primaryEmailAddress?.emailAddress || "Konto", image: u.imageUrl || null };
 }
 
 export async function sessionToken(): Promise<string | null> {
+  if (state === "dev") return "dev";
   if (!clerk?.session) return null;
   try {
     return await clerk.session.getToken();
@@ -88,6 +103,8 @@ export async function sessionToken(): Promise<string | null> {
     return null;
   }
 }
+
+export const clerkInstance = () => clerk;
 
 export function signIn() {
   clerk?.openSignIn({});

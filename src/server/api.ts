@@ -9,10 +9,10 @@
  *   DELETE api/projects/:id
  *   POST   api/projects/:id/share     -> { token }  (the same token again if already shared)
  *   DELETE api/projects/:id/share     the link stops working
- *   GET    api/shared/:token          { name, doc, updated }  (no sign-in: anyone with the link)
+ *   GET    api/shared/:token          { name, doc, updated }  (anyone with access to Chopper and the link)
  *
- * Everything but health and shared needs `Authorization: Bearer <Clerk session token>`. Rows are
- * only ever read or changed for their owner. Writes need a bearer token, which a cross-site form
+ * Everything but health needs `Authorization: Bearer <Clerk session token>` from someone with access to
+ * Chopper (Probe decides who has it). Rows are only ever read or changed for their owner. Writes need a bearer token, which a cross-site form
  * can't send, so no separate CSRF check is needed.
  */
 import type { Store } from "./store";
@@ -32,8 +32,8 @@ const rid = (n = 16) => {
 
 export interface Deps {
   store: Store | null;
-  /** Returns the user id for the request, or null. */
-  user(request: Request): Promise<string | null>;
+  /** The signed-in person and their role in Chopper (null role: signed in but no access), or null. */
+  user(request: Request): Promise<{ id: string; role: "admin" | "member" | null } | null>;
   now?: () => number;
 }
 
@@ -67,6 +67,11 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
   if (!deps.store) return fail(503, "Lagringen är inte ansluten");
   const store = deps.store;
 
+  const who = await deps.user(request);
+  if (!who) return fail(401, "Logga in för att använda Chopper");
+  if (!who.role) return fail(403, "Du har inte tillgång till Chopper");
+  const user = who.id;
+
   if (parts[0] === "shared" && parts.length === 2 && method === "GET") {
     const r = await store.byShare(parts[1]);
     if (!r) return fail(404, "Länken fungerar inte längre");
@@ -74,8 +79,6 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
   }
 
   if (parts[0] !== "projects") return fail(404, "Okänd adress");
-  const user = await deps.user(request);
-  if (!user) return fail(401, "Logga in för att spara i kontot");
 
   if (parts.length === 1) {
     if (method === "GET") {

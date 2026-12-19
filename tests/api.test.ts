@@ -4,7 +4,13 @@ import { memoryStore } from "../src/server/store";
 import { ISSUER, verifyClerkToken } from "../src/server/jwt";
 
 const store = memoryStore();
-const deps = { store, user: async (r: Request) => r.headers.get("x-user") };
+const deps = {
+  store,
+  user: async (r: Request) => {
+    const u = r.headers.get("x-user");
+    return u ? { id: u, role: u === "nobody" ? null : ("member" as const) } : null;
+  },
+};
 const call = async (method: string, path: string, user: string | null, body?: unknown) => {
   const headers: Record<string, string> = {};
   if (user) headers["x-user"] = user;
@@ -14,9 +20,10 @@ const call = async (method: string, path: string, user: string | null, body?: un
 const doc = { v: 1, room: { floor: [[0, 0], [100, 0], [100, 100], [0, 100]] }, variants: [{ id: "v1", items: [] }] };
 
 describe("projects API", () => {
-  it("needs sign-in for projects but not for health", async () => {
+  it("needs sign-in and access to Chopper for projects, but not for health", async () => {
     expect((await call("GET", "health", null)).body).toEqual({ ok: true, db: true });
     expect((await call("GET", "projects", null)).status).toBe(401);
+    expect((await call("GET", "projects", "nobody")).status).toBe(403);
   });
   it("creates, lists, reads, updates and deletes for the owner only", async () => {
     const c = await call("POST", "projects", "anna", { name: "Köket", doc });
@@ -41,13 +48,15 @@ describe("projects API", () => {
     const t1 = (await call("POST", `projects/${id}/share`, "anna")).body.token;
     const t2 = (await call("POST", `projects/${id}/share`, "anna")).body.token;
     expect(t1).toBe(t2);
-    const s = await call("GET", `shared/${t1}`, null);
+    expect((await call("GET", `shared/${t1}`, null)).status).toBe(401);
+    expect((await call("GET", `shared/${t1}`, "nobody")).status).toBe(403);
+    const s = await call("GET", `shared/${t1}`, "bo");
     expect(s.status).toBe(200);
     expect(s.body.name).toBe("Delat");
     expect(s.body.doc.variants).toHaveLength(1);
     expect((await call("POST", `projects/${id}/share`, "bo")).status).toBe(404);
     await call("DELETE", `projects/${id}/share`, "anna");
-    expect((await call("GET", `shared/${t1}`, null)).status).toBe(404);
+    expect((await call("GET", `shared/${t1}`, "bo")).status).toBe(404);
   });
 });
 
@@ -74,5 +83,18 @@ describe("Clerk token check", () => {
     expect(await verifyClerkToken(await sign({ sub: "u", iss: ISSUER, exp: now + 60, azp: "https://evil.example" }), now, keys)).toBeNull();
     expect(await verifyClerkToken(await sign({ sub: "u", iss: ISSUER, exp: now + 60 }, "other"), now, keys)).toBeNull();
     expect(await verifyClerkToken(null, now, keys)).toBeNull();
+  });
+});
+
+describe("access from Probe", () => {
+  it("asks Probe once a minute and trusts only an answer about the same person", async () => {
+    const { chopperRole } = await import("../src/server/access");
+    let calls = 0;
+    const probe = (role: string | null, id = "u1") => (async () => { calls++; return new Response(JSON.stringify({ user: { id }, services: { chopper: role } }), { status: 200 }); }) as unknown as typeof fetch;
+    expect(await chopperRole("t", "u1", probe("admin"), 1000)).toBe("admin");
+    expect(await chopperRole("t", "u1", probe("member"), 2000)).toBe("admin");
+    expect(calls).toBe(1);
+    expect(await chopperRole("t", "u2", probe("admin", "someone-else"), 1000)).toBeNull();
+    expect(await chopperRole("t", "u3", (async () => new Response("", { status: 401 })) as unknown as typeof fetch, 1000)).toBeNull();
   });
 });

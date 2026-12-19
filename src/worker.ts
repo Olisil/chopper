@@ -1,10 +1,12 @@
 /**
  * Webflow Cloud (Cloudflare Workers) entry. Answers <mount path>/api/* (src/server/api.ts) and
  * hands every other request to the built single-page app. The kitchens are stored in the app's
- * SQLite database (binding DB, declared in wrangler.json; migrations/ runs on deploy).
+ * SQLite database (binding DB, declared in wrangler.json; migrations/ runs on deploy). Who may use
+ * Chopper is asked from Probe (src/server/access.ts).
  */
 import { handleApi } from "./server/api";
 import { verifyClerkToken } from "./server/jwt";
+import { chopperRole } from "./server/access";
 import { d1Store, type D1 } from "./server/store";
 
 interface Env {
@@ -19,7 +21,12 @@ export default {
       try {
         const res = await handleApi(request, {
           store: env.DB ? d1Store(env.DB) : null,
-          user: async (req) => verifyClerkToken((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || null),
+          user: async (req) => {
+            const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || null;
+            const id = await verifyClerkToken(token);
+            if (!id || !token) return null;
+            return { id, role: await chopperRole(token, id) };
+          },
         });
         if (res) return res;
       } catch (e) {
