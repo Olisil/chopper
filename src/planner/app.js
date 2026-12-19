@@ -1,6 +1,6 @@
 // Chopper: the kitchen planner. Plain DOM and SVG; React only draws the Nassau header around it.
 import { CATALOG, CAT, STYLE_OPTIONS, DEFAULT_STYLE } from './catalog.js';
-import { R, setRoom, compileRoom, pointInPoly, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, areaOf, isSimple, newProject, emptyVariant } from './room.js';
+import { R, setRoom, compileRoom, pointInPoly, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, remapThicks, editableFromRaw, areaOf, isSimple, newProject, emptyVariant } from './room.js';
 import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats } from './core.js';
 import { MARKUP } from './markup.js';
 import * as store from '../lib/storage.ts';
@@ -103,7 +103,8 @@ function renderRoom() {
     if (a.kind === 'tile') s += `<polygon points="${Pt(a.poly)}" fill="var(--wcfloor)"/>`;
     if (a.kind === 'stair') s += `<polygon points="${Pt(a.poly)}" fill="url(#stairs)" stroke="var(--line2)" stroke-dasharray="4 3"/>`;
   }
-  for (const w of r.walls) s += `<polygon points="${Pt(w)}" fill="var(--wall)"/>`;
+  // a hairline of the same colour hides the seams where wall pieces meet
+  for (const w of r.walls) s += `<polygon points="${Pt(w)}" fill="var(--wall)" stroke="var(--wall)" stroke-width="0.4" stroke-linejoin="round"/>`;
   for (const b of r.blocks) {
     const [x, y, w, h] = b.rect;
     s += b.kind === 'toilet' ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="#fff" stroke="var(--wall)"/>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--inst)"/>`;
@@ -236,10 +237,11 @@ function roomChanged(before) {
 function renderEdit() {
   const g = $('g-edit');
   if (mode !== 'room' || !R.room.editable) { g.innerHTML = ''; return; }
-  const F = R.room.floor, E = edgesOf(P.room.floor), t = R.room.thick;
+  const F = R.room.floor, E = edgesOf(P.room.floor);
   let s = '';
   for (const e of E) {
     if (e.L < 0.5) continue;
+    const t = wallThick(e.i);
     const on = rsel?.type === 'edge' && rsel.i === e.i;
     const a = [e.a[0] + e.n[0] * t / 2, e.a[1] + e.n[1] * t / 2], b = [e.b[0] + e.n[0] * t / 2, e.b[1] + e.n[1] * t / 2];
     s += `<line class="edge${on ? ' on' : ''}" data-e="${e.i}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
@@ -249,7 +251,7 @@ function renderEdit() {
   }
   for (const h of P.room.holes || []) {
     const e = E[h.edge]; if (!e) continue;
-    const tt = Math.max(0, Math.min(e.L - h.w, h.t));
+    const t = wallThick(h.edge), tt = Math.max(0, Math.min(e.L - h.w, h.t));
     const pts = [[tt, -2], [tt + h.w, -2], [tt + h.w, t + 2], [tt, t + 2]].map(([u, v]) => [e.a[0] + e.d[0] * u + e.n[0] * v, e.a[1] + e.d[1] * u + e.n[1] * v]);
     const on = rsel?.type === 'hole' && rsel.id === h.id;
     s += `<polygon class="hole ${h.type}${on ? ' on' : ''}" data-h="${h.id}" points="${pts.map(p => p.join(',')).join(' ')}"/>`;
@@ -257,6 +259,8 @@ function renderEdit() {
   for (const p of F) s += `<circle class="vtx" cx="${p[0]}" cy="${p[1]}" r="2.5"/>`;
   g.innerHTML = s;
 }
+/** Thickness of wall i of the stored outline: its own, or the room's. */
+const wallThick = i => P.room.thicks?.[i] ?? P.room.thick ?? 12;
 function floorOk(F) {
   const E = edgesOf(F);
   return isSimple(F) && E.every(e => e.L < 0.5 || e.L >= 20);
@@ -307,15 +311,33 @@ function splitSel() {
     if (h.edge === rsel.i && h.t + h.w / 2 > E0.L / 2) return {...h, edge: h.edge + 2, t: Math.max(0, h.t - E0.L / 2)};
     return h;
   });
-  P.room = {...P.room, floor: F1, holes};
+  const thicks = P.room.thicks ? [...P.room.thicks.slice(0, rsel.i + 1), P.room.thicks[rsel.i], P.room.thicks[rsel.i], ...P.room.thicks.slice(rsel.i + 1)] : undefined;
+  P.room = {...P.room, floor: F1, holes, ...(thicks ? {thicks} : {})};
   rsel = {type: 'edge', i: rsel.i + 2};
   roomChanged(before);
   toast('Dra i den markerade halvan för att göra ett hack');
+}
+function setEdgeThick(i, v) {
+  if (!(v >= 5 && v <= 60)) return toast('Mellan 5 och 60 cm');
+  const before = snapshot(), n = P.room.floor.length;
+  const thicks = Array.from({length: n}, (_, k) => P.room.thicks?.[k] ?? P.room.thick ?? 12);
+  thicks[i] = Math.round(v * 10) / 10;
+  P.room = {...P.room, thicks};
+  roomChanged(before); renderRoomPanels();
+}
+function convertRaw() {
+  const spec = editableFromRaw(P.room);
+  if (!spec) return toast('Ritningen gick inte att göra redigerbar: köket måste ha raka, vinkelräta väggar');
+  const before = snapshot();
+  P.room = spec; rsel = null;
+  roomChanged(before); renderRoomPanels(); renderEdit();
+  toast('Nu går köksväggarna, fönstren och öppningarna att ändra');
 }
 function useTemplate(key) {
   const T = TEMPLATES.find(t => t.key === key); if (!T) return;
   const before = snapshot();
   const spec = T.make(); spec.name = P.room.name || spec.name;
+  for (const k of ['north', 'place']) if (P.room[k] !== undefined) spec[k] = P.room[k];
   P.room = spec; rsel = null;
   roomChanged(before); fitKitchen();
 }
@@ -323,7 +345,7 @@ function renderRoomPanels() {
   const r = R.room, left = $('roomtools'), right = $('roomprops');
   let h = `<h2>Rummet</h2><label>Namn<input class="z-input" id="r-name" value="${esc(P.room.name || '')}"></label>`;
   h += `<div class="two"><label>Takhöjd (cm)<input class="z-input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
-  if (r.editable) h += `<label>Väggtjocklek (cm)<input class="z-input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
+  if (r.editable) h += `<label>${P.room.thicks ? 'Alla väggar (cm)' : 'Väggtjocklek (cm)'}<input class="z-input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"${P.room.thicks ? ' title="Ger alla väggar samma tjocklek. En vägg i taget ändras när den är markerad."' : ''}></label>`;
   h += `</div>`;
   h += `<div class="two"><label>Norr (grader)<input class="z-input" type="number" id="r-north" min="0" max="359" step="1" value="${Math.round(northDeg())}"></label><label>Ort<input class="z-input" readonly value="${esc([placeOf().city, placeOf().country].filter(Boolean).join(', ') || 'Egen plats')}" title="Väljs i ljusstudien i planläget"></label></div>`;
   if (r.editable) {
@@ -332,7 +354,8 @@ function renderRoomPanels() {
     h += `<div class="tool-row"><button class="z-tool" id="r-split"${rsel?.type === 'edge' ? '' : ' disabled'}>Dela väggen</button></div>`;
     h += `<p class="hint">Dra i en vägg för att flytta den. Klicka på ett mått för att skriva in längden. Dra fönster och dörrar längs väggen. <b>Dela väggen</b> gör ett hack: dra sedan i ena halvan.</p>`;
   } else {
-    h += `<p class="info">Rummet är en inläst ritning. Det kan inte formas om här, men takhöjd och bröstningar går att ändra. Börja från en mall för att rita ett eget rum.</p>`;
+    h += `<p class="info">Rummet är en inläst ritning. Gör den redigerbar för att flytta väggar, fönster och dörrar i köket. Resten av ritningen, som hall och trappa, ligger kvar runt omkring.</p>`;
+    h += `<div class="tool-row"><button class="z-btn z-btn-primary z-btn-sm" id="r-convert">Gör ritningen redigerbar</button></div>`;
   }
   h += `<h2>Börja från en mall</h2><div class="tpl">${TEMPLATES.map(t => `<button class="card tplc" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`;
   left.innerHTML = h;
@@ -340,7 +363,7 @@ function renderRoomPanels() {
   let q = '';
   if (r.editable && rsel?.type === 'edge') {
     const e = edgesOf(P.room.floor)[rsel.i];
-    q += `<div class="ph"><strong>Vägg ${rsel.i + 1}</strong><span>Insidan av väggen</span></div><label>Längd (cm)<input class="z-input" type="number" id="e-len" min="20" step="1" value="${Math.round(e.L)}"></label><p class="hint">Längden ändras genom att väggen efter den flyttas.</p>`;
+    q += `<div class="ph"><strong>Vägg ${rsel.i + 1}</strong><span>Insidan av väggen</span></div><div class="two"><label>Längd (cm)<input class="z-input" type="number" id="e-len" min="20" step="1" value="${Math.round(e.L)}"></label><label>Tjocklek (cm)<input class="z-input" type="number" id="e-thick" min="5" max="60" step="0.5" value="${wallThick(rsel.i)}"></label></div><p class="hint">Längden ändras genom att väggen efter den flyttas.</p>`;
     const hs = (P.room.holes || []).filter(x => x.edge === rsel.i);
     if (hs.length) q += `<p class="meta">${hs.map(x => esc(x.name)).join(', ')}</p>`;
   } else if (rsel?.type === 'hole') {
@@ -370,17 +393,19 @@ function wireRoomPanels() {
     if (id === 'r-name') { P.room = {...P.room, name: e.target.value.trim()}; commit(before); return; }
     if (id === 'r-height') { const v = Math.max(180, Math.min(500, +e.target.value || 250)); P.room = {...P.room, height: v}; roomChanged(before); }
     if (id === 'r-north') { P.room = {...P.room, north: ((Math.round(+e.target.value || 0) % 360) + 360) % 360}; commit(before); return; }
-    if (id === 'r-thick') { const v = Math.max(5, Math.min(60, +e.target.value || 12)); P.room = {...P.room, thick: v}; roomChanged(before); }
+    if (id === 'r-thick') { const v = Math.max(5, Math.min(60, +e.target.value || 12)); const {thicks, ...rest} = P.room; P.room = {...rest, thick: v}; roomChanged(before); renderRoomPanels(); }
   });
   left.addEventListener('click', e => {
     const a = e.target.closest('[data-add]'); if (a) return addHole(a.dataset.add);
     if (e.target.closest('#r-split')) return splitSel();
+    if (e.target.closest('#r-convert')) return convertRaw();
     const t = e.target.closest('[data-tpl]');
     if (t) openModal('Byta rum?', '<p>Rummet ersätts av mallen. Inredningen ligger kvar där den står. Det går att ångra.</p>', [['Avbryt', null], ['Byt rum', () => useTemplate(t.dataset.tpl)]]);
   });
   right.addEventListener('change', e => {
     const id = e.target.id, v = e.target.value;
     if (id === 'e-len') return setEdgeLength(rsel.i, +v);
+    if (id === 'e-thick') return setEdgeThick(rsel.i, +v);
     if (rsel?.type !== 'hole') return;
     const hh = P.room.holes.find(x => x.id === rsel.id), e2 = edgesOf(P.room.floor)[hh.edge];
     if (id === 'h-name') setHole(hh.id, {name: v.trim() || hh.name});
@@ -646,7 +671,7 @@ function wirePlan() {
       if (d.moved) {
         // städa bort hack som blev noll och raka hörn, och flytta hålen med
         const F1 = P.room.floor, F2 = cleanFloor(F1);
-        if (F2.length !== F1.length) { P.room = {...P.room, floor: F2, holes: remapHoles(P.room.holes || [], F1, F2)}; rsel = null; }
+        if (F2.length !== F1.length) { P.room = {...P.room, floor: F2, holes: remapHoles(P.room.holes || [], F1, F2), ...(P.room.thicks ? {thicks: remapThicks(P.room.thicks, F1, F2)} : {})}; rsel = null; }
         roomChanged(d.before);
       }
     } else if (d.type === 'hole') { if (d.moved) roomChanged(d.before); }

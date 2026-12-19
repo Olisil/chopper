@@ -3,7 +3,13 @@
 // plus the holes in its walls. compileRoom() turns it into the geometry the planner draws, snaps
 // to and checks against: wall polygons with gaps, windows, openings, floor areas.
 // A room can also carry ready-made geometry in `raw` (an imported drawing); it is then shown
-// as it is and can't be reshaped in the room editor.
+// as it is and can't be reshaped in the room editor until editableFromRaw() has turned the
+// kitchen into an editable outline. What lies around the kitchen (hall, stairs, other rooms) is
+// then kept as `context`: drawn and checked against, but not reshaped.
+// Walls can have their own thickness each (`thicks`, one per edge of the outline); otherwise
+// they all have `thick`.
+
+import polygonClipping from 'polygon-clipping';
 
 export const R = { room: null, segs: [] };
 
@@ -85,6 +91,12 @@ export function compileRoom(spec) {
     };
   }
   const F = cleanFloor(spec.floor), t = spec.thick ?? 12, E = edgesOf(F), n = F.length;
+  // the stored outline may hold a zero-length step (just after "Dela väggen"): holes and wall
+  // thicknesses are then moved over to the cleaned outline
+  const same = F.length === spec.floor.length;
+  const specHoles = same ? (spec.holes || []) : remapHoles(spec.holes || [], spec.floor, F);
+  const th = spec.thicks ? (same ? spec.thicks : remapThicks(spec.thicks, spec.floor, F)) : null;
+  const T = (i) => th?.[i] ?? t;
   // A corner is convex when stepping out along the previous edge's normal and back along the
   // next one's ends up outside the room: the wall ends are lengthened there to close the corner.
   const convex = F.map((a, i) => {
@@ -93,12 +105,13 @@ export function compileRoom(spec) {
   });
   const walls = [], windows = [], openings = [];
   for (const e of E) {
-    const holes = (spec.holes || []).filter((h) => h.edge === e.i)
+    const holes = specHoles.filter((h) => h.edge === e.i)
       .map((h) => ({ ...h, t: Math.max(0, Math.min(e.L - h.w, h.t)) }))
       .sort((p, q) => p.t - q.t);
     const pt = (s, o = 0) => [r1(e.a[0] + e.d[0] * s + e.n[0] * o), r1(e.a[1] + e.d[1] * s + e.n[1] * o)];
-    let s = convex[e.i] ? -t : 0;
-    const end = e.L + (convex[(e.i + 1) % n] ? t : 0);
+    const t = T(e.i);
+    let s = convex[e.i] ? -T((e.i - 1 + n) % n) : 0;
+    const end = e.L + (convex[(e.i + 1) % n] ? T((e.i + 1) % n) : 0);
     for (const h of holes) {
       if (h.t - s > 0.5) walls.push([pt(s), pt(h.t), pt(h.t, t), pt(s, t)]);
       s = Math.max(s, h.t + h.w);
@@ -111,19 +124,24 @@ export function compileRoom(spec) {
     }
     if (end - s > 0.5) walls.push([pt(s), pt(end), pt(end, t), pt(s, t)]);
   }
-  const box = bbox(walls.length ? walls : [F]);
+  const C = spec.context || {};
+  const all = [...walls, ...(C.walls || [])];
+  const box = bbox(all.length ? all : [F]);
   const kv = bbox([F]);
   return {
     editable: true,
     name: spec.name,
     height: spec.height ?? 250,
     thick: t,
+    thicks: E.map((e) => T(e.i)),
     floor: F,
-    walls, windows, openings,
+    walls: all,
+    windows: [...windows, ...(C.windows || [])],
+    openings: [...openings, ...(C.openings || [])],
     kitchen: F,
-    areas: [],
-    blocks: [],
-    labels: [],
+    areas: C.areas || [],
+    blocks: C.blocks || [],
+    labels: C.labels || [],
     box,
     bounds: [box[0] - 60, box[1] - 60, box[2] + 120, box[3] + 120],
     kitchenView: [kv[0] - 70, kv[1] - 70, kv[2] + 140, kv[3] + 140],
@@ -215,4 +233,121 @@ export function isSimple(F) {
     if (hit(F[i], F[(i + 1) % n], F[j], F[(j + 1) % n])) return false;
   }
   return areaOf(F) > 0.5;
+}
+
+/** Wall thicknesses follow the outline when it changes: each edge takes the thickness of the parallel old edge nearest to it. */
+export function remapThicks(thicks, oldF, newF) {
+  const O = edgesOf(oldF), N = edgesOf(newF);
+  return N.map((f) => {
+    const c = [(f.a[0] + f.b[0]) / 2, (f.a[1] + f.b[1]) / 2];
+    let best = null;
+    for (const e of O) {
+      if (e.L < 0.5 || Math.abs(f.d[0] * e.d[0] + f.d[1] * e.d[1]) < 0.99) continue;
+      const s = (c[0] - e.a[0]) * e.d[0] + (c[1] - e.a[1]) * e.d[1];
+      const off = Math.abs((c[0] - e.a[0]) * e.n[0] + (c[1] - e.a[1]) * e.n[1]);
+      const score = off + Math.max(0, -s, s - e.L) * 2;
+      if (!best || score < best.score) best = { score, t: thicks[e.i] };
+    }
+    return best?.t;
+  });
+}
+
+// ---------- Inläst ritning till redigerbart rum ----------
+const ringArea = (P) => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
+
+/**
+ * Turns an imported drawing (`raw`) into an editable room: the kitchen outline becomes the floor,
+ * the thickness of each kitchen wall is measured from the drawing, the windows and openings in
+ * the kitchen walls become holes, and the rest of the drawing is kept as context around it.
+ * Returns null when the kitchen isn't a right-angled outline.
+ */
+export function editableFromRaw(spec) {
+  const raw = spec.raw;
+  if (!raw?.kitchen) return null;
+  const F = cleanFloor(raw.kitchen);
+  if (F.length < 4 || !isSimple(F)) return null;
+  const E = edgesOf(F);
+  if (!E.every((e) => Math.abs(e.d[0]) < 1e-6 || Math.abs(e.d[1]) < 1e-6)) return null;
+  const inWall = (p) => raw.walls.some((W) => pointInPoly(p, W));
+
+  // väggtjocklek: gå ut från insidan av väggen tills väggen tar slut, på många ställen längs den
+  const thicks = E.map((e) => {
+    const depths = [];
+    for (let f = 0.05; f < 0.96; f += 0.05) {
+      const s = e.L * f, p = (o) => [e.a[0] + e.d[0] * s + e.n[0] * o, e.a[1] + e.d[1] * s + e.n[1] * o];
+      if (!inWall(p(0.4))) continue; // ett fönster eller en öppning
+      let o = 0.4; while (o < 80 && inWall(p(o + 0.1))) o += 0.1;
+      depths.push(o + 0.05);
+    }
+    if (!depths.length) return 12;
+    depths.sort((a, b) => a - b);
+    const est = depths[Math.floor(depths.length / 2)];
+    // the outside of the wall lies on a corner of the drawing: snap to it
+    const horiz = Math.abs(e.d[0]) > 0.5, k = horiz ? 1 : 0, sgn = horiz ? e.n[1] : e.n[0];
+    let best = null;
+    for (const W of raw.walls) for (const q of W) {
+      const o = (q[k] - e.a[k]) * sgn;
+      if (Math.abs(o - est) < 0.4 && (best === null || Math.abs(o - est) < Math.abs(best - est))) best = o;
+    }
+    return r1(best ?? est);
+  });
+
+  // fönster och öppningar som sitter i en köksvägg blir hål i den
+  const holes = [], ctxWindows = [], ctxOpenings = [];
+  const place = (r) => {
+    for (const e of E) {
+      const horiz = Math.abs(e.d[0]) > 0.5;
+      if (horiz !== (r.w >= r.h)) continue;
+      const c = [r.x + r.w / 2, r.y + r.h / 2];
+      const off = (c[0] - e.a[0]) * e.n[0] + (c[1] - e.a[1]) * e.n[1];
+      if (off < -1 || off > thicks[e.i] + 1) continue;
+      const s0 = horiz ? (r.x - e.a[0]) * e.d[0] : (r.y - e.a[1]) * e.d[1];
+      const s1 = horiz ? (r.x + r.w - e.a[0]) * e.d[0] : (r.y + r.h - e.a[1]) * e.d[1];
+      const lo = Math.max(0, Math.min(s0, s1)), hi = Math.min(e.L, Math.max(s0, s1));
+      if (hi - lo < 10) continue;
+      return { edge: e.i, t: r1(lo), w: r1(hi - lo) };
+    }
+    return null;
+  };
+  for (const w of raw.windows || []) {
+    const at = place(w);
+    if (at && !w.other) holes.push({ id: w.id, type: 'window', name: w.name, ...at, sill: w.sill ?? 90, head: w.head ?? 210 });
+    else ctxWindows.push(w);
+  }
+  for (const o of raw.openings || []) {
+    const at = o.exterior ? null : place(o);
+    if (at) holes.push({ id: o.id, type: o.door ? 'door' : 'opening', name: o.name, ...at, sill: 0, head: o.head ?? 210 });
+    else ctxOpenings.push(o);
+  }
+
+  // resten av ritningens väggar: allt utom köksväggarna, som nu ritas av rummet själv
+  const kitchenWalls = compileRoom({ floor: F, thicks: thicks.map((t) => t + 0.02), holes: [] }).walls;
+  const closeRing = (P) => [...P, P[0]];
+  let rest = [];
+  try {
+    rest = polygonClipping.difference(
+      polygonClipping.union(...raw.walls.map((P) => [closeRing(P)])),
+      ...[F, ...kitchenWalls].map((P) => [closeRing(P)]),
+    );
+  } catch { return null; }
+  const ctxWalls = rest.map((poly) => poly[0].slice(0, -1).map(([x, y]) => [r1(x), r1(y)]))
+    .filter((P) => P.length >= 3 && ringArea(P) > 2);
+
+  const { raw: _raw, ...keep } = spec;
+  return {
+    ...keep,
+    height: spec.height ?? raw.height ?? 250,
+    thick: Math.round([...thicks].sort((a, b) => a - b)[thicks.length >> 1]),
+    thicks,
+    floor: F,
+    holes,
+    context: {
+      walls: ctxWalls,
+      windows: ctxWindows,
+      openings: ctxOpenings,
+      areas: raw.areas || [],
+      blocks: raw.blocks || [],
+      labels: raw.labels || [],
+    },
+  };
 }
