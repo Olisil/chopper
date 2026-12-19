@@ -1,6 +1,6 @@
 // Chopper: the kitchen planner. Plain DOM and SVG; React only draws the Nassau header around it.
 import { CATALOG, CAT, STYLE_OPTIONS, DEFAULT_STYLE } from './catalog.js';
-import { R, setRoom, compileRoom, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, areaOf, isSimple, newProject, emptyVariant } from './room.js';
+import { R, setRoom, compileRoom, pointInPoly, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, areaOf, isSimple, newProject, emptyVariant } from './room.js';
 import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats } from './core.js';
 import { MARKUP } from './markup.js';
 import * as store from '../lib/storage.ts';
@@ -24,7 +24,7 @@ let mode = '2d';
 const ui = {showUpper: true, showTri: true, sun: {on: false, month: new Date().getMonth() + 1, minutes: 14 * 60}};
 let svg = null;
 
-function useRoom() { setRoom(compileRoom(P.room)); }
+function useRoom() { setRoom(compileRoom(P.room)); if (ui.sun.on && $('sunbar')) renderSunPanel(); }
 function loadVariant(src) {
   V = clone(src);
   V.items = withIds(V.items || []);
@@ -320,7 +320,7 @@ function renderRoomPanels() {
   h += `<div class="two"><label>Takhöjd (cm)<input class="z-input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
   if (r.editable) h += `<label>Väggtjocklek (cm)<input class="z-input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
   h += `</div>`;
-  h += `<div class="two"><label>Norr (grader)<input class="z-input" type="number" id="r-north" min="0" max="359" step="1" value="${Math.round(northDeg())}"></label><label>Breddgrad<input class="z-input" type="number" id="r-lat" min="-66" max="70" step="0.1" value="${P.room.lat ?? 59.3}"></label></div>`;
+  h += `<div class="two"><label>Norr (grader)<input class="z-input" type="number" id="r-north" min="0" max="359" step="1" value="${Math.round(northDeg())}"></label><label>Ort<input class="z-input" readonly value="${esc([placeOf().city, placeOf().country].filter(Boolean).join(', ') || 'Egen plats')}" title="Väljs i ljusstudien i planläget"></label></div>`;
   if (r.editable) {
     h += `<p class="meta">Golvyta ${areaOf(r.floor).toFixed(1).replace('.', ',')} m² · ${r.floor.length} väggar</p>`;
     h += `<h2>Lägg till i markerad vägg</h2><div class="tool-row"><button class="z-tool" data-add="window">Fönster</button><button class="z-tool" data-add="door">Dörr</button><button class="z-tool" data-add="opening">Öppning</button></div>`;
@@ -365,7 +365,6 @@ function wireRoomPanels() {
     if (id === 'r-name') { P.room = {...P.room, name: e.target.value.trim()}; commit(before); return; }
     if (id === 'r-height') { const v = Math.max(180, Math.min(500, +e.target.value || 250)); P.room = {...P.room, height: v}; roomChanged(before); }
     if (id === 'r-north') { P.room = {...P.room, north: ((Math.round(+e.target.value || 0) % 360) + 360) % 360}; commit(before); return; }
-    if (id === 'r-lat') { P.room = {...P.room, lat: Math.max(-66, Math.min(70, +e.target.value || 59.3))}; commit(before); renderSun(); return; }
     if (id === 'r-thick') { const v = Math.max(5, Math.min(60, +e.target.value || 12)); P.room = {...P.room, thick: v}; roomChanged(before); }
   });
   left.addEventListener('click', e => {
@@ -391,16 +390,37 @@ function wireRoomPanels() {
 }
 
 
-// ---------- Kompass och sol ----------
-// Norr anges i grader medurs från planens "upp". Solens läge räknas ut för rummets ort (som standard
-// Stockholm), den 15:e i vald månad och vald klocktid (svensk tid, sommartid april–oktober).
+// ---------- Kompass och ljusstudie ----------
+// Norr anges i grader medurs från planens "upp". Solens läge räknas ut för köket ort (land och stad, eller egna
+// koordinater), den 15:e i vald månad och vald klocktid i ortens tid, med sommartid enligt EU-reglerna där den gäller.
+// Ljuset kommer bara in genom fönstren, och genom de dörrar och öppningar mot andra rum man väljer att räkna som
+// fönster: en ljusare gradient där solen når golvet genom öppningen. Ingen reflektion och ingen spridning.
 const MONTHS = ['jan', 'feb', 'mars', 'april', 'maj', 'juni', 'juli', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
 const deg = Math.PI / 180;
-export function sunPosition(month, minutes, lat = 59.33, lon = 18.07) {
+// [land, stad, latitud, longitud, normaltid (UTC+), sommartid enligt EU]
+export const PLACES = [
+  ['Sverige', 'Stockholm', 59.33, 18.07, 1, true], ['Sverige', 'Göteborg', 57.71, 11.97, 1, true], ['Sverige', 'Malmö', 55.60, 13.00, 1, true],
+  ['Sverige', 'Uppsala', 59.86, 17.64, 1, true], ['Sverige', 'Västerås', 59.61, 16.55, 1, true], ['Sverige', 'Örebro', 59.27, 15.21, 1, true],
+  ['Sverige', 'Linköping', 58.41, 15.62, 1, true], ['Sverige', 'Norrköping', 58.59, 16.18, 1, true], ['Sverige', 'Jönköping', 57.78, 14.16, 1, true],
+  ['Sverige', 'Helsingborg', 56.05, 12.69, 1, true], ['Sverige', 'Karlstad', 59.38, 13.50, 1, true], ['Sverige', 'Gävle', 60.67, 17.14, 1, true],
+  ['Sverige', 'Sundsvall', 62.39, 17.31, 1, true], ['Sverige', 'Östersund', 63.18, 14.64, 1, true], ['Sverige', 'Umeå', 63.83, 20.26, 1, true],
+  ['Sverige', 'Luleå', 65.58, 22.15, 1, true], ['Sverige', 'Kiruna', 67.86, 20.23, 1, true], ['Sverige', 'Visby', 57.64, 18.30, 1, true],
+  ['Norge', 'Oslo', 59.91, 10.75, 1, true], ['Norge', 'Bergen', 60.39, 5.32, 1, true], ['Norge', 'Trondheim', 63.43, 10.40, 1, true],
+  ['Danmark', 'Köpenhamn', 55.68, 12.57, 1, true], ['Danmark', 'Aarhus', 56.16, 10.20, 1, true],
+  ['Finland', 'Helsingfors', 60.17, 24.94, 2, true], ['Finland', 'Åbo', 60.45, 22.27, 2, true],
+  ['Tyskland', 'Berlin', 52.52, 13.40, 1, true], ['Tyskland', 'Hamburg', 53.55, 9.99, 1, true], ['Tyskland', 'München', 48.14, 11.58, 1, true],
+  ['Storbritannien', 'London', 51.51, -0.13, 0, true], ['Frankrike', 'Paris', 48.86, 2.35, 1, true], ['Spanien', 'Málaga', 36.72, -4.42, 1, true],
+  ['Italien', 'Rom', 41.90, 12.50, 1, true],
+];
+const DEFAULT_PLACE = {country: 'Sverige', city: 'Stockholm', lat: 59.33, lon: 18.07, tz: 1, dst: true};
+const placeOf = () => ({...DEFAULT_PLACE, ...(P?.room?.place || {})});
+
+export function sunPosition(month, minutes, place = DEFAULT_PLACE) {
+  const {lat, lon, tz, dst} = place;
   const N = DOY[month - 1], B = 2 * Math.PI * (N - 81) / 364;
   const eot = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
-  const utc = month >= 4 && month <= 10 ? 2 : 1;
+  const utc = tz + (dst && month >= 4 && month <= 10 ? 1 : 0);
   const solar = minutes - utc * 60 + 4 * lon + eot;
   const H = (solar / 4 - 180) * deg, d = 23.45 * Math.sin(2 * Math.PI * (284 + N) / 365) * deg, f = lat * deg;
   const sinAlt = Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(H);
@@ -412,7 +432,7 @@ export function sunPosition(month, minutes, lat = 59.33, lon = 18.07) {
 const northDeg = () => +(P?.room?.north || 0);
 /** The sun for the 3D view and the plan: on/off, height (radians) and the plan direction towards it. */
 export function sunState() {
-  const {alt, az} = sunPosition(ui.sun.month, ui.sun.minutes, P?.room?.lat ?? 59.33, P?.room?.lon ?? 18.07);
+  const {alt, az} = sunPosition(ui.sun.month, ui.sun.minutes, placeOf());
   const n = northDeg() * deg, north = [Math.sin(n), -Math.cos(n)], east = [Math.cos(n), Math.sin(n)];
   const toSun = [east[0] * Math.sin(az) + north[0] * Math.cos(az), east[1] * Math.sin(az) + north[1] * Math.cos(az)];
   return {on: ui.sun.on, alt, az, toSun};
@@ -420,64 +440,117 @@ export function sunState() {
 const compassWord = a => ['norr', 'nordost', 'öster', 'sydost', 'söder', 'sydväst', 'väster', 'nordväst'][Math.round(((a / deg) % 360) / 45) % 8];
 const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
+/** Every opening light can come in through: windows, and doors and openings into other rooms (seen as windows out). */
+function lightOpenings() {
+  const r = R.room, K = r.kitchen, out = [];
+  const side = {w: [-1, 0], e: [1, 0], n: [0, -1], s: [0, 1]};
+  for (const w of r.windows) {
+    const iv = side[w.inner]; if (!iv) continue;
+    out.push({id: w.id, name: w.name, kind: 'window', rect: w, iv, sill: V.sills[w.id] ?? w.sill, head: w.head, kitchen: !w.other});
+  }
+  for (const o of r.openings) {
+    // åt vilket håll ligger köket? Öppningar som inte gränsar till köket tas inte med.
+    const c = [o.x + o.w / 2, o.y + o.h / 2], vert = o.w < o.h;
+    let iv = null;
+    for (const sgn of [1, -1]) { const n = vert ? [sgn, 0] : [0, sgn]; if (pointInPoly([c[0] + n[0] * 30, c[1] + n[1] * 30], K) && !pointInPoly([c[0] - n[0] * 30, c[1] - n[1] * 30], K)) iv = n; }
+    if (!iv) continue;
+    out.push({id: o.id, name: o.name, kind: 'opening', rect: o, iv, sill: 0, head: Math.min(o.head ?? 210, r.height), kitchen: true});
+  }
+  return out;
+}
+const lightOff = () => new Set(P?.room?.lightOff || []);
+
 function renderCompass() {
   const n = northDeg();
   $('compass-needle')?.setAttribute('transform', `rotate(${n})`);
   const o = $('compass-o'); if (o) o.textContent = `${Math.round(n)}°`;
   $('compass')?.setAttribute('aria-valuenow', String(Math.round(n)));
 }
+function renderSunPanel() {
+  const pl = placeOf(), box = $('sunbar');
+  const key = PLACES.findIndex(x => x[0] === pl.country && x[1] === pl.city && Math.abs(x[2] - pl.lat) < 0.01);
+  const countries = [...new Set(PLACES.map(x => x[0]))];
+  const off = lightOff();
+  box.innerHTML = `<div class="sun-head"><b>Ljusstudie</b><span id="sun-read" class="sun-read"></span></div>
+    <label>Ort<select id="sun-place">${countries.map(c => `<optgroup label="${esc(c)}">${PLACES.map((x, i) => x[0] === c ? `<option value="${i}"${i === key ? ' selected' : ''}>${esc(x[1])}</option>` : '').join('')}</optgroup>`).join('')}<option value="custom"${key < 0 ? ' selected' : ''}>Annan plats…</option></select></label>
+    ${key < 0 ? `<div class="sun-custom"><label>Latitud<input type="number" id="sun-lat" step="0.01" min="-66" max="70" value="${pl.lat}"></label><label>Longitud<input type="number" id="sun-lon" step="0.01" min="-180" max="180" value="${pl.lon}"></label><label>UTC+<input type="number" id="sun-tz" step="1" min="-12" max="14" value="${pl.tz}"></label><label class="check"><input type="checkbox" id="sun-dst"${pl.dst ? ' checked' : ''}> Sommartid</label></div>` : ''}
+    <label>Månad <input type="range" id="sun-month" min="1" max="12" step="1" value="${ui.sun.month}"><output id="sun-month-o">${MONTHS[ui.sun.month - 1]}</output></label>
+    <label>Klockan <input type="range" id="sun-time" min="180" max="1410" step="15" value="${ui.sun.minutes}"><output id="sun-time-o">${hhmm(ui.sun.minutes)}</output></label>
+    <details class="sun-src"><summary>Ljus kommer in genom</summary>${lightOpenings().map(o => `<label class="check"><input type="checkbox" data-light="${esc(o.id)}"${off.has(o.id) ? '' : ' checked'}> ${esc(o.name)}${o.kind === 'opening' ? ' <small class="muted">(öppning, som fönster)</small>' : ''}</label>`).join('')}</details>`;
+}
 function renderSun() {
   const g = $('g-sun'); if (!g) return;
-  $('sunbar').hidden = !ui.sun.on;
+  $('sunbar').hidden = !ui.sun.on || mode === 'room';
   if (!ui.sun.on || mode === 'room') { g.innerHTML = ''; return; }
-  $('sun-month').value = ui.sun.month; $('sun-time').value = ui.sun.minutes;
+  if (!$('sun-month')) renderSunPanel();
   $('sun-month-o').textContent = MONTHS[ui.sun.month - 1]; $('sun-time-o').textContent = hhmm(ui.sun.minutes);
-  const S = sunState(), r = R.room, [bx, by, bw, bh] = r.bounds;
+  const S = sunState(), r = R.room, [bx, by, bw, bh] = r.bounds, pl = placeOf();
   const up = S.alt > 0.005;
-  $('sun-read').textContent = up ? `Solen i ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° upp` : 'Solen är nere';
   const L = [-S.toSun[0], -S.toSun[1]], ln = Math.hypot(L[0], L[1]) || 1; L[0] /= ln; L[1] /= ln;
-  const inward = {w: [-1, 0], e: [1, 0], n: [0, -1], s: [0, 1]};
-  const patches = [], patchesOther = [], glows = [];
-  for (const w of r.windows) {
-    const iv = inward[w.inner]; if (!iv) continue;
-    const vert = w.inner === 'w' || w.inner === 'e';
-    const fx = w.inner === 'w' ? w.x : w.inner === 'e' ? w.x + w.w : null, fy = w.inner === 'n' ? w.y : w.inner === 's' ? w.y + w.h : null;
+  const off = lightOff(), beams = [];
+  for (const o of lightOpenings()) {
+    if (!up || off.has(o.id)) continue;
+    const {rect: w, iv} = o;
+    if (L[0] * iv[0] + L[1] * iv[1] < 0.02) continue; // solen står på fel sida om öppningen
+    const vert = iv[0] !== 0;
+    // öppningens insida: linjen mot köket
+    const fx = iv[0] < 0 ? w.x : w.x + w.w, fy = iv[1] < 0 ? w.y : w.y + w.h;
     const a = vert ? [fx, w.y] : [w.x, fy], b = vert ? [fx, w.y + w.h] : [w.x + w.w, fy];
-    const sill = V.sills[w.id] ?? w.sill, head = w.head, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    // himmelsljus: ett mjukt sken in genom varje fönster, starkare ju större fönstret är
-    const reach = Math.min(320, 90 + (head - sill) * 1.1), c = [(a[0] + b[0]) / 2 + iv[0] * reach * 0.35, (a[1] + b[1]) / 2 + iv[1] * reach * 0.35];
-    glows.push(`<ellipse cx="${c[0]}" cy="${c[1]}" rx="${vert ? reach * 0.75 : len / 2 + reach * 0.45}" ry="${vert ? len / 2 + reach * 0.45 : reach * 0.75}" fill="url(#skyglow)"/>`);
-    if (!up || L[0] * iv[0] + L[1] * iv[1] < 0.03) continue;
-    const t = Math.tan(S.alt), ds = Math.min(4000, sill / t), dh = Math.min(4000, head / t);
+    const t = Math.tan(S.alt), ds = Math.min(3000, o.sill / t), dh = Math.min(3000, o.head / t);
     const q = [[a[0] + L[0] * ds, a[1] + L[1] * ds], [b[0] + L[0] * ds, b[1] + L[1] * ds], [b[0] + L[0] * dh, b[1] + L[1] * dh], [a[0] + L[0] * dh, a[1] + L[1] * dh]];
-    (w.other ? patchesOther : patches).push(q.map(p => p.map(v => v.toFixed(1)).join(',')).join(' '));
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    beams.push({o, pts: q.map(p => p.map(v => v.toFixed(1)).join(',')).join(' '), g0: [m[0] + L[0] * ds, m[1] + L[1] * ds], g1: [m[0] + L[0] * dh, m[1] + L[1] * dh]});
   }
-  // Köksfönstrens ljus stannar i köket (det går inte genom väggarna till rummen intill); andra fönster lyser upp golvet där de sitter.
+  const n = beams.filter(x => x.o.kind === 'window').length, no = beams.length - n;
+  $('sun-read').textContent = !up ? `Solen är nere · ${pl.city || 'egen plats'}` : `Sol från ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° · ${n ? `in genom ${n} fönster${no ? ` och ${no} öppning${no > 1 ? 'ar' : ''}` : ''}` : (no ? `in genom ${no} öppning${no > 1 ? 'ar' : ''}` : 'inte in genom något fönster just nu')}`;
   const poly = P => `<polygon points="${P.map(p => p.join(',')).join(' ')}"/>`;
-  const clip = [r.kitchen, ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => a.poly)].map(poly).join('');
-  const kclip = poly(r.kitchen);
-  const sunPolys = (list, fill) => list.map(p => `<polygon points="${p}" fill="${fill}"/>`).join('');
-  const dark = up ? 0.4 + 0.2 * Math.max(0, 1 - S.alt / (25 * deg)) : 0.66;
+  const floorClip = [r.kitchen, ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => a.poly)].map(poly).join('');
+  // varje stråle: ljusast närmast öppningen, svagare längre in
+  const grads = beams.map((x, i) => `<linearGradient id="sg${i}" gradientUnits="userSpaceOnUse" x1="${x.g0[0].toFixed(1)}" y1="${x.g0[1].toFixed(1)}" x2="${x.g1[0].toFixed(1)}" y2="${x.g1[1].toFixed(1)}"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></linearGradient>
+      <linearGradient id="sw${i}" gradientUnits="userSpaceOnUse" x1="${x.g0[0].toFixed(1)}" y1="${x.g0[1].toFixed(1)}" x2="${x.g1[0].toFixed(1)}" y2="${x.g1[1].toFixed(1)}"><stop offset="0" stop-color="#ffd98a" stop-opacity=".75"/><stop offset="1" stop-color="#ffd98a" stop-opacity=".12"/></linearGradient>`).join('');
+  const shapes = (fill) => beams.map((x, i) => `<g clip-path="url(#${x.o.kitchen ? 'sunk' : 'sunf'})"><polygon points="${x.pts}" fill="url(#${fill}${i})"/></g>`).join('');
+  const dark = up ? 0.5 : 0.62;
   g.innerHTML = `<defs>
-      <clipPath id="sunclip">${clip}</clipPath>
-      <filter id="sunsoft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.5"/></filter>
-      <radialGradient id="skyglow"><stop offset="0" stop-color="#000" stop-opacity="${up ? 0.75 : 0.25}"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <clipPath id="sunf">${floorClip}</clipPath><clipPath id="sunk">${poly(r.kitchen)}</clipPath>
+      <filter id="sunsoft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
+      ${grads}
       <mask id="sunmask" maskUnits="userSpaceOnUse" x="${bx}" y="${by}" width="${bw}" height="${bh}">
         <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="#fff"/>
-        ${glows.join('')}
-        <g filter="url(#sunsoft)"><g clip-path="url(#sunkclip)">${sunPolys(patches, '#000')}</g>${sunPolys(patchesOther, '#000')}</g>
+        <g filter="url(#sunsoft)">${shapes('sg')}</g>
       </mask>
-      <clipPath id="sunkclip">${kclip}</clipPath>
     </defs>
-    <g clip-path="url(#sunclip)" pointer-events="none">
-      <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="#0e1630" opacity="${dark.toFixed(2)}" mask="url(#sunmask)"/>
-      <g filter="url(#sunsoft)" opacity="0.55" style="mix-blend-mode:multiply"><g clip-path="url(#sunkclip)">${sunPolys(patches, '#ffd27a')}</g>${sunPolys(patchesOther, '#ffd27a')}</g>
+    <g clip-path="url(#sunf)" pointer-events="none">
+      <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="#141a2e" opacity="${dark}" mask="url(#sunmask)"/>
+      <g filter="url(#sunsoft)" style="mix-blend-mode:multiply">${shapes('sw')}</g>
     </g>`;
 }
 function wireSunCompass() {
-  $('t-sun').addEventListener('change', e => { ui.sun.on = e.target.checked; renderSun(); window.K3D?.sceneDirty(); });
-  $('sun-month').addEventListener('input', e => { ui.sun.month = +e.target.value; renderSun(); window.K3D?.sceneDirty(); });
-  $('sun-time').addEventListener('input', e => { ui.sun.minutes = +e.target.value; renderSun(); window.K3D?.sceneDirty(); });
+  $('t-sun').addEventListener('change', e => { ui.sun.on = e.target.checked; renderSunPanel(); renderSun(); window.K3D?.sceneDirty(); });
+  const box = $('sunbar');
+  const setPlace = pl => { const before = snapshot(); P.room = {...P.room, place: pl}; commit(before); renderSunPanel(); renderSun(); };
+  box.addEventListener('input', e => {
+    if (e.target.id === 'sun-month') ui.sun.month = +e.target.value;
+    else if (e.target.id === 'sun-time') ui.sun.minutes = +e.target.value;
+    else return;
+    renderSun(); window.K3D?.sceneDirty();
+  });
+  box.addEventListener('change', e => {
+    const id = e.target.id, pl = placeOf();
+    if (id === 'sun-place') {
+      if (e.target.value === 'custom') return setPlace({...pl, country: '', city: ''});
+      const x = PLACES[+e.target.value]; return setPlace({country: x[0], city: x[1], lat: x[2], lon: x[3], tz: x[4], dst: x[5]});
+    }
+    if (id === 'sun-lat') return setPlace({...pl, country: '', city: '', lat: Math.max(-66, Math.min(70, +e.target.value || 0))});
+    if (id === 'sun-lon') return setPlace({...pl, country: '', city: '', lon: Math.max(-180, Math.min(180, +e.target.value || 0))});
+    if (id === 'sun-tz') return setPlace({...pl, country: '', city: '', tz: Math.round(+e.target.value || 0)});
+    if (id === 'sun-dst') return setPlace({...pl, country: '', city: '', dst: e.target.checked});
+    const L = e.target.dataset.light;
+    if (L) {
+      const before = snapshot(), off = lightOff();
+      if (e.target.checked) off.delete(L); else off.add(L);
+      P.room = {...P.room, lightOff: [...off]}; commit(before); renderSun();
+    }
+  });
   const el = $('compass');
   let drag = null;
   const angleAt = e => { const b = el.getBoundingClientRect(), x = e.clientX - (b.left + b.width / 2), y = e.clientY - (b.top + b.height / 2); return (Math.atan2(x, -y) / deg + 360) % 360; };

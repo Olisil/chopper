@@ -52,13 +52,9 @@ export const MARKUP = (services) => `
         <button class="z-tool" id="fit">Visa köket</button>
         <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label>
         <label class="only-plan"><input type="checkbox" id="t-tri" checked> Arbetstriangel</label>
-        <label><input type="checkbox" id="t-sun"> Sol och skugga</label>
+        <label><input type="checkbox" id="t-sun"> Ljusstudie</label>
       </div>
-      <div class="sunbar" id="sunbar" hidden>
-        <label>Månad <input type="range" id="sun-month" min="1" max="12" step="1"><output id="sun-month-o"></output></label>
-        <label>Klockan <input type="range" id="sun-time" min="240" max="1380" step="15"><output id="sun-time-o"></output></label>
-        <span id="sun-read" class="sun-read"></span>
-      </div>
+      <div class="sunbar" id="sunbar" hidden></div>
       <div class="compass" id="compass" title="Norr. Dra i nålen för att vrida, Skift för steg om 15°." role="slider" aria-label="Riktning mot norr" tabindex="0">
         <svg viewBox="-50 -50 100 100" aria-hidden="true">
           <circle r="46" class="c-ring"/>
