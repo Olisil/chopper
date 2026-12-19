@@ -118,7 +118,10 @@ function renderRoom() {
       const q = o.swing, f = q.flip, h0 = f ? [q.hinge[0] + q.dir[0] * q.w, q.hinge[1] + q.dir[1] * q.w] : q.hinge;
       const tip = [h0[0] + q.into[0] * q.w, h0[1] + q.into[1] * q.w], end = f ? q.hinge : [q.hinge[0] + q.dir[0] * q.w, q.hinge[1] + q.dir[1] * q.w];
       const cw = (q.dir[0] * q.into[1] - q.dir[1] * q.into[0]) > 0 ? (f ? 0 : 1) : (f ? 1 : 0);
-      s += `<line class="door" x1="${h0[0]}" y1="${h0[1]}" x2="${tip[0]}" y2="${tip[1]}"/><path class="arc" d="M${tip[0]} ${tip[1]} A${q.w} ${q.w} 0 0 ${cw} ${end[0]} ${end[1]}"/>`;
+      // stängd dörr: bladet ligger i öppningen; öppen: bladet står ut i rummet med sin svängbåge
+      s += o.closed ? `<line class="door shut" x1="${h0[0]}" y1="${h0[1]}" x2="${end[0]}" y2="${end[1]}"/>`
+        : `<line class="door" x1="${h0[0]}" y1="${h0[1]}" x2="${tip[0]}" y2="${tip[1]}"/><path class="arc" d="M${tip[0]} ${tip[1]} A${q.w} ${q.w} 0 0 ${cw} ${end[0]} ${end[1]}"/>`;
+      s += `<rect class="rdoor" data-rdoor="${esc(o.id)}" x="${o.x - 6}" y="${o.y - 6}" width="${o.w + 12}" height="${o.h + 12}"><title>${o.closed ? 'Klicka för att öppna dörren' : 'Klicka för att stänga dörren'}</title></rect>`;
     }
   }
   for (const [t, x, y, fs] of r.labels) s += `<text x="${x}" y="${y}" font-size="${fs}" class="rl" text-anchor="middle">${esc(t)}</text>`;
@@ -168,14 +171,16 @@ function itemSVG(it) {
   else if (k === 'stool') s += `<circle class="c-chair" r="${w / 2 - 3}"/>`;
   else if (k === 'bench') { s += R('c-bench') + `<rect class="c-cush" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="10"/>`; label = def.label || 'Soffa'; }
   else if (k === 'partition') s += R('c-wallp');
-  else if (k === 'door') s += `<line class="door" x1="${x0}" y1="0" x2="${x0}" y2="${w}"/><path class="arc" d="M${-x0} 0 A${w} ${w} 0 0 1 ${x0} ${w}"/>`;
+  else if (k === 'door') s += it.open === false ? `<rect class="c-wallp" x="${x0}" y="-2" width="${w}" height="4"/><line class="door shut" x1="${x0}" y1="0" x2="${-x0}" y2="0"/>`
+    : `<line class="door" x1="${x0}" y1="0" x2="${x0}" y2="${w}"/><path class="arc" d="M${-x0} 0 A${w} ${w} 0 0 1 ${x0} ${w}"/>`;
   else if (k === 'shelf') { s += R('c-shelf'); for (let i = 1; i < 3; i++) s += `<line class="zone" x1="${x0}" x2="${-x0}" y1="${y0 + i * d / 3}" y2="${y0 + i * d / 3}"/>`; label = 'Hyllor'; }
   else if (k === 'radiator') s += `<rect class="c-upper" x="${x0}" y="${y0}" width="${w}" height="5"/><rect class="c-rad" x="${x0}" y="${y0 + 5}" width="${w}" height="${d - 5}" rx="1.5"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 8.5}" y2="${y0 + 8.5}"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 11.5}" y2="${y0 + 11.5}"/>`;
   const fs = Math.min(8, Math.max(4.5, Math.min(w, d) / 4.5));
   const txt = label && !(k === 'wall' && !ui.showUpper) ? `<text class="il" font-size="${fs}" transform="rotate(${-rot})" text-anchor="middle" dominant-baseline="central">${esc(label)}</text>` : '';
   const layer = ['wall','hood','shelfwall'].includes(k) ? 'up' : ['hob','sink'].includes(k) ? 'in' : 'fl';
   const hidden = layer === 'up' && !ui.showUpper ? ' style="opacity:.25"' : '';
-  return {layer, html: `<g class="item${it.id === sel ? ' sel' : ''}" data-id="${it.id}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/></g>`};
+  const doorHit = k === 'door' && it.open !== false ? `<rect class="hit" x="${x0}" y="0" width="${w}" height="${w}"><title>Klicka för att stänga dörren</title></rect>` : k === 'door' ? '<title>Klicka för att öppna dörren</title>' : '';
+  return {layer, html: `<g class="item${it.id === sel ? ' sel' : ''}" data-id="${it.id}" data-kind="${k}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/>${doorHit}</g>`};
 }
 function renderItems() {
   const parts = {fl: '', in: '', up: ''};
@@ -345,7 +350,7 @@ function renderRoomPanels() {
     q += `<label>Typ<select id="h-type">${Object.entries(HOLE_TYPES).map(([k, v]) => `<option value="${k}"${k === hh.type ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>`;
     q += `<div class="two"><label>Bredd (cm)<input class="z-input" type="number" id="h-w" min="30" max="${Math.round(e.L)}" value="${Math.round(hh.w)}"></label><label>Från hörnet (cm)<input class="z-input" type="number" id="h-t" min="0" max="${Math.round(e.L - hh.w)}" value="${Math.round(hh.t)}"></label></div>`;
     q += `<div class="two">${hh.type === 'window' ? `<label>Bröstning (cm)<input class="z-input" type="number" id="h-sill" min="0" max="200" value="${hh.sill ?? 90}"></label>` : ''}<label>Överkant (cm)<input class="z-input" type="number" id="h-head" min="100" max="${R.room.height}" value="${hh.head ?? 210}"></label></div>`;
-    if (hh.type === 'door') q += `<label class="check"><input type="checkbox" id="h-flip"${hh.flip ? ' checked' : ''}> Gångjärn på andra sidan</label>`;
+    if (hh.type === 'door') q += `<label class="check"><input type="checkbox" id="h-flip"${hh.flip ? ' checked' : ''}> Gångjärn på andra sidan</label><label class="check"><input type="checkbox" id="h-closed"${hh.closed ? ' checked' : ''}> Stängd</label>`;
     q += `<div class="tool-row"><button class="z-btn z-btn-danger z-btn-sm" id="h-del">Ta bort</button></div>`;
   } else {
     q += `<p class="hint">${r.editable ? 'Klicka på en vägg, ett fönster eller en dörr för att ändra det.' : 'Den inlästa ritningen har dessa fönster och öppningar:'}</p>`;
@@ -385,6 +390,7 @@ function wireRoomPanels() {
     if (id === 'h-sill') setHole(hh.id, {sill: Math.max(0, Math.min(200, +v || 0))});
     if (id === 'h-head') setHole(hh.id, {head: Math.max(100, Math.min(R.room.height, +v || 210))});
     if (id === 'h-flip') setHole(hh.id, {flip: e.target.checked});
+    if (id === 'h-closed') setHole(hh.id, {closed: e.target.checked});
   });
   right.addEventListener('click', e => { if (e.target.closest('#h-del') && rsel?.type === 'hole') delHole(rsel.id); });
 }
@@ -449,6 +455,7 @@ function lightOpenings() {
     out.push({id: w.id, name: w.name, kind: 'window', rect: w, iv, sill: V.sills[w.id] ?? w.sill, head: w.head, kitchen: !w.other});
   }
   for (const o of r.openings) {
+    if (o.closed) continue; // en stängd dörr släpper inte in något ljus
     // åt vilket håll ligger köket? Öppningar som inte gränsar till köket tas inte med.
     const c = [o.x + o.w / 2, o.y + o.h / 2], vert = o.w < o.h;
     let iv = null;
@@ -590,6 +597,8 @@ function wirePlan() {
       drag = {type: 'pan', sx: e.clientX, sy: e.clientY, v: {...view}, moved: false};
       return;
     }
+    const rd = e.target.closest('[data-rdoor]');
+    if (rd) { toggleRoomDoor(rd.dataset.rdoor); drag = null; return; }
     const g = e.target.closest('.item');
     if (g) {
       const it = getItem(g.dataset.id);
@@ -632,6 +641,7 @@ function wirePlan() {
     if (!drag) return;
     const d = drag; drag = null;
     if (d.type === 'item' && d.moved) commit(d.before);
+    else if (d.type === 'item' && kindOf(getItem(d.id)) === 'door') toggleDoorItem(d.id);
     else if (d.type === 'edge') {
       if (d.moved) {
         // städa bort hack som blev noll och raka hörn, och flytta hålen med
@@ -654,6 +664,20 @@ function wirePlan() {
   new ResizeObserver(() => { if (svg.clientWidth) { const r = svg.clientWidth / svg.clientHeight; setView({...view, h: view.w / r}); } }).observe(svg);
   svg.addEventListener('dragover', e => e.preventDefault());
   svg.addEventListener('drop', e => { e.preventDefault(); const key = e.dataTransfer.getData('text/kp'); if (CAT[key]) addItem(key, toPlan(e)); });
+}
+
+// ---------- Dörrar: klicka för att öppna och stänga ----------
+function toggleDoorItem(id) {
+  const it = getItem(id); if (!it) return;
+  const before = snapshot(); it.open = it.open === false; commit(before);
+  toast(it.open === false ? 'Dörren är stängd' : 'Dörren är öppen');
+}
+function toggleRoomDoor(holeId) {
+  const h = (P.room.holes || []).find(x => x.id === holeId); if (!h) return;
+  const before = snapshot();
+  P.room = {...P.room, holes: P.room.holes.map(x => x.id === holeId ? {...x, closed: !x.closed} : x)};
+  roomChanged(before);
+  toast(h.closed ? 'Dörren är öppen' : 'Dörren är stängd');
 }
 
 // ---------- Lägga till, redigera ----------
@@ -737,6 +761,7 @@ function renderProps() {
   }
   if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+  if (def.kind === 'door') h += `<label class="check"><input type="checkbox" id="p-open"${it.open === false ? '' : ' checked'}> Öppen <small class="muted">(eller klicka på dörren)</small></label>`;
   h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
   h += `<div class="row"><button id="p-dup" class="z-tool">Duplicera</button><button id="p-del" class="z-btn z-btn-danger z-btn-sm">Ta bort</button></div>`;
@@ -746,6 +771,7 @@ function renderProps() {
   on('p-w', 'change', e => setProp(it.id, {w: Math.max(5, +e.target.value || W(it))}));
   on('p-d', 'change', e => setProp(it.id, {d: +e.target.value}));
   on('p-front', 'change', e => setProp(it.id, {front: e.target.value}));
+  on('p-open', 'change', e => setProp(it.id, {open: e.target.checked}));
   on('p-color', 'change', e => setProp(it.id, {color: e.target.value || undefined}));
   on('p-rot', 'change', e => setProp(it.id, {rot: ((+e.target.value % 360) + 360) % 360}));
   on('p-rl', 'click', () => rotateSel(-90)); on('p-rr', 'click', () => rotateSel(90));

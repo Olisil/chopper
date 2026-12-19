@@ -292,7 +292,7 @@ export async function import3D() {
     } else if (k === 'partition') {
       box(g, w, R.room.height * M, d, wallMat(), 0, R.room.height * M / 2, 0);
     } else if (k === 'door') {
-      const leaf = new THREE.Group(); leaf.position.set(-w / 2, 0, 0); leaf.rotation.y = -Math.PI * 0.42; g.add(leaf);
+      const leaf = new THREE.Group(); leaf.position.set(-w / 2, 0, 0); leaf.rotation.y = it.open === false ? 0 : -Math.PI * 0.42; g.add(leaf);
       box(leaf, w - 0.01, 2.08, 0.04, M_.white(), w / 2, 1.04, 0); handle(leaf, w - 0.08, 1.05, 0.02, false, 0.12);
     } else if (k === 'shelf') {
       const sm = surface('wood:oak');
@@ -371,7 +371,10 @@ export async function import3D() {
       const head = Math.min(o.head * M, Hm);
       if (Hm - head > 0.005) box(roomG, o.w * M, Hm - head, o.h * M, wallMat(), (o.x + o.w / 2) * M, (Hm + head) / 2, (o.y + o.h / 2) * M);
       if (o.exterior) box(roomG, (o.w < o.h ? 0.05 : o.w * M - 0.02), head, (o.w < o.h ? o.h * M - 0.02 : 0.05), mat('outdoor', () => std('#3D4A44', 0.5)), (o.x + o.w / 2) * M, head / 2, (o.y + o.h / 2) * M);
-      if (o.swing) {
+      if (o.swing && o.closed) {
+        // stängd: bladet fyller öppningen
+        box(roomG, (o.w < o.h ? 0.04 : o.w * M - 0.01), head - 0.01, (o.w < o.h ? o.h * M - 0.01 : 0.04), M_.white(), (o.x + o.w / 2) * M, head / 2, (o.y + o.h / 2) * M);
+      } else if (o.swing) {
         // dörrbladet står öppet, vinkelrätt mot väggen, in i rummet
         const s = o.swing, hx = s.flip ? s.hinge[0] + s.dir[0] * s.w : s.hinge[0], hz = s.flip ? s.hinge[1] + s.dir[1] * s.w : s.hinge[1];
         const lw = s.w - 4, cx = hx + s.into[0] * (lw / 2 + 2), cz = hz + s.into[1] * (lw / 2 + 2);

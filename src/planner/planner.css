@@ -157,7 +157,7 @@ body.pt #pt-go { background: #e5484d; color: #fff; }
 .c-hob { fill: #f6e3d3; stroke: #2b2b2b; } .zone { fill: none; stroke: #8a6a3f; stroke-width: .8; } .vent { fill: #e7d3c1; stroke: #8a6a3f; }
 .c-sink { fill: #dce8f1; stroke: #2b2b2b; } .bowl { fill: #fff; stroke: #4a6f8a; } .mixer { fill: #fff; stroke: #2b2b2b; stroke-width: 1.4; }
 .c-wood { fill: #e8dcc8; stroke: #2b2b2b; } .c-chair { fill: #fff; stroke: #2b2b2b; } .c-bench { fill: #d9cdb8; stroke: #2b2b2b; } .c-cush { fill: #b9ad96; stroke: none; }
-.c-wallp { fill: #555; } .door { stroke: #2b2b2b; stroke-width: 2; } .arc { fill: none; stroke: #2b2b2b; stroke-dasharray: 3 3; stroke-width: .7; }
+.c-wallp { fill: #555; } .door { stroke: #2b2b2b; stroke-width: 2; } .door.shut { stroke-width: 3.5; } .arc { fill: none; stroke: #2b2b2b; stroke-dasharray: 3 3; stroke-width: .7; }
 .c-shelf { fill: #efe7d8; stroke: #b9ae9a; } .c-rad { fill: #fff; stroke: #2b2b2b; }
 .il { fill: #3a3a3a; font-weight: 500; pointer-events: none; font-family: var(--font-sans); }
 .item { cursor: move; } .item .hit { fill: transparent; } .itm .hit { display: none; }
@@ -217,3 +217,9 @@ body.pt #pt-go { background: #e5484d; color: #fff; }
 .compass .c-label { font: 700 11px var(--font-sans); fill: #d93a2f; }
 .compass output { font-size: 11.5px; color: #333; background: #fffd; border-radius: 6px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 .ch[data-mode="3d"] .compass, .ch[data-mode="3d"] .sunbar { display: none; }
+
+/* room doors: click to open or close */
+.rdoor { fill: transparent; cursor: pointer; }
+.rdoor:hover { fill: #1f5fa822; }
+.ch[data-mode=room] .rdoor { pointer-events: none; }
+.item[data-kind=door] { cursor: pointer; }
