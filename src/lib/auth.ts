@@ -8,6 +8,21 @@
 export const CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsubmFzc2F1LnNlJA";
 export const CLERK_FRONTEND = "https://clerk.nassau.se";
 const SRC = `${CLERK_FRONTEND}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
+// Since clerk-js 6 the sign-in box and the user button come in a separate bundle, passed to load().
+const UI_SRC = `${CLERK_FRONTEND}/npm/@clerk/ui@1/dist/ui.browser.js`;
+
+function script(src: string, attrs: Record<string, string> = {}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = true;
+    s.crossOrigin = "anonymous";
+    Object.assign(s.dataset, attrs);
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Could not load ${src}`));
+    document.head.appendChild(s);
+  });
+}
 
 /** Local development (localhost): no Clerk, a pretend admin, and the dev API in vite.config.ts. */
 export const DEV_MODE = typeof location !== "undefined" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -55,32 +70,22 @@ export function loadAuth(): Promise<ClerkLike | null> {
       emit();
       return resolve(null);
     }
-    const s = document.createElement("script");
-    s.src = SRC;
-    s.async = true;
-    s.crossOrigin = "anonymous";
-    s.dataset.clerkPublishableKey = CLERK_PUBLISHABLE_KEY;
-    s.onload = async () => {
-      try {
-        const c = (window as unknown as { Clerk: ClerkLike }).Clerk;
-        await c.load();
+    Promise.all([script(UI_SRC), script(SRC, { clerkPublishableKey: CLERK_PUBLISHABLE_KEY })])
+      .then(async () => {
+        const w = window as unknown as { Clerk: ClerkLike; __internal_ClerkUICtor?: unknown };
+        const c = w.Clerk;
+        await c.load({ ui: { ClerkUI: w.__internal_ClerkUICtor } });
         clerk = c;
         state = "ready";
         c.addListener(emit);
         emit();
         resolve(c);
-      } catch {
+      })
+      .catch(() => {
         state = "unavailable";
         emit();
         resolve(null);
-      }
-    };
-    s.onerror = () => {
-      state = "unavailable";
-      emit();
-      resolve(null);
-    };
-    document.head.appendChild(s);
+      });
   });
   return ready;
 }
