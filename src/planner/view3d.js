@@ -6,7 +6,7 @@ import { RectAreaLightUniformsLib as RectLib } from 'three/addons/lights/RectAre
 import { STYLE_OPTIONS } from './catalog.js';
 import { R, pointInPoly } from './room.js';
 import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist } from './core.js';
-import { V, $, toast, selectItem } from './app.js';
+import { V, $, toast, selectItem, sunState } from './app.js';
 
 export async function import3D() {
   let PT;
@@ -169,6 +169,11 @@ export async function import3D() {
     if (w <= 0.61) door(g, it, 0, y, w, h, z, 'l', handleAt);
     else { door(g, it, -w / 4, y, w / 2, h, z, 'l', handleAt); door(g, it, w / 4, y, w / 2, h, z, 'r', handleAt); }
   }
+  // En rad luckor om ungefär 60 cm.
+  function runDoors(g, it, w, y, h, z, handleAt) {
+    const n = Math.max(1, Math.round(w / 0.6)), cw = w / n;
+    for (let i = 0; i < n; i++) door(g, it, -w / 2 + cw * (i + 0.5), y, cw, h, z, i % 2 ? 'r' : 'l', handleAt);
+  }
   function worktop(g, w, d, y = 0.885, depthOver = 0.01) {
     const spec = optVal('worktop', V.style.worktop);
     box(g, w, 0.03, d + depthOver, surface(spec, spec.startsWith('#') ? 0.22 : 0.5), 0, y, depthOver / 2);
@@ -189,6 +194,7 @@ export async function import3D() {
       else if (f === 'dm') { box(g, w - 0.003, fh - 0.003, 0.019, frontMat(it), 0, y0 + fh / 2, zf + 0.0095); handle(g, 0, y0 + fh - 0.06, zf + 0.019, false, Math.min(0.32, w * 0.45)); }
       else if (f === 'oven') { drawer(g, it, 0, y0 + 0.085, w, 0.17, zf); box(g, w - 0.006, 0.59, 0.02, M_.black(), 0, y0 + 0.17 + 0.3, zf + 0.01); cyl(g, 0.008, w * 0.8, M_.steel(), 0, y0 + 0.17 + 0.53, zf + 0.045, 0, Math.PI / 2, 12); }
       else if (f === 'blind' || f === 'filler') box(g, w - 0.003, fh - 0.003, 0.019, frontMat(it), 0, y0 + fh / 2, zf + 0.0095);
+      else if (f === 'run') runDoors(g, it, w, y0 + fh / 2, fh, zf);
       else doors(g, it, w, y0 + fh / 2, fh, zf);
       worktop(g, w, d);
     } else if (k === 'tall') {
@@ -226,7 +232,14 @@ export async function import3D() {
           handle(g, x + (x <= 0 ? ww / 2 - 0.05 : -ww / 2 + 0.05), y0 + 0.1, zf + 0.019, true, 0.12);
         }
         for (const yy of [0.24, 0.47]) box(g, w - 0.03, 0.016, d - 0.05, M_.glass(), 0, y0 + yy, -0.02);
+      } else if (def.front === 'run') runDoors(g, it, w, y0 + h / 2, h, zf, 'bottom');
+      else if (def.front === 'tambour') {
+        // jalusi: smala lameller över hela fronten
+        const n = Math.max(4, Math.round(h / 0.045));
+        for (let i = 0; i < n; i++) box(g, w - 0.01, h / n - 0.004, 0.018, frontMat(it), 0, y0 + (i + 0.5) * h / n, zf + 0.009);
       } else doors(g, it, w, y0 + h / 2, h, zf, 'bottom');
+    } else if (k === 'top') {
+      worktop(g, w, d, 0.885, 0);
     } else if (k === 'hood') {
       const y0 = Z0(it) * M;
       box(g, w, 0.06, d, M_.steel(), 0, y0 + 0.03, 0);
@@ -416,7 +429,14 @@ export async function import3D() {
     const [kx, ky, kw, kh] = kitchenBox(), CX = (kx + kw / 2) * M, CZ = (ky + kh / 2) * M, ext = Math.max(kw, kh) * M / 2 + 2;
     sun.position.set(CX - 3, 6, CZ + 8); sun.target.position.set(CX, 0, CZ); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, {left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 30}); sun.shadow.bias = -0.0005;
-    lightG.add(sun, sun.target); sun.visible = L.sun > 0;
+    // Med "Sol och skugga" på står solen där den står vid vald månad och klocktid.
+    const S = sunState();
+    if (S.on && lightMode === 'dag') {
+      const dist = 14, c = Math.cos(S.alt);
+      sun.position.set(CX + S.toSun[0] * dist * c, Math.max(0.2, dist * Math.sin(S.alt)), CZ + S.toSun[1] * dist * c);
+      if (S.alt <= 0) sun.intensity = 0;
+    }
+    lightG.add(sun, sun.target); sun.visible = L.sun > 0 && sun.intensity > 0;
     for (const [x, z] of lampSpots()) {
       const l = new THREE.RectAreaLight('#ffe2bd', L.lamps, 0.35, 0.35); l.position.set(x, R.room.height * M - 0.02, z); l.lookAt(x, 0, z); l.visible = L.lamps > 0; lightG.add(l); lamps.push(l);
     }

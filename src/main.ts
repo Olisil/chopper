@@ -7,7 +7,7 @@ import "./app.css";
 import "./planner/planner.css";
 import { clerkInstance, currentUser, DEV_MODE, loadAuth, onAuth, signOut } from "./lib/auth";
 import { fetchServices, PROBE, type Services } from "./lib/services";
-import { chopperMark, themeButton } from "./planner/shell.js";
+import { chopperLogo, chopperMark, themeButton } from "./planner/shell.js";
 
 const root = document.getElementById("root")!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -15,7 +15,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 function frame(main: string, right = "") {
   root.innerHTML = `<div class="ch-page">
     <header class="z-app-header">
-      <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperMark()}<span class="ch-word">Chopper</span><span class="ch-tag">by Nassau</span></a>
+      <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperLogo(30)}<span class="ch-tag">by Nassau</span></a>
       <div class="z-spacer"></div>${right}${themeButton()}
     </header>
     <main class="z-auth">${main}</main>

@@ -1,12 +1,12 @@
 // The planner: a Probe-style header (service switcher, kitchen menu, modes, save, people, account),
 // a toolbar for variants and undo, and the catalogue, drawing and properties below.
-import { waffle, chopperMark, themeButton, ICONS } from './shell.js';
+import { waffle, chopperLogo, themeButton, ICONS } from './shell.js';
 
 export const MARKUP = (services) => `
 <div id="ch" class="ch" data-mode="2d">
   <header class="z-app-header ch-header">
     ${waffle(services)}
-    <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperMark()}<span class="ch-word">Chopper</span><span class="ch-tag">by Nassau</span></a>
+    <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperLogo(30)}<span class="ch-tag">by Nassau</span></a>
     <div class="z-divider" aria-hidden="true"></div>
     <details class="z-scope project" id="proj-scope">
       <summary><span class="ch-proj-ico" aria-hidden="true">${ICONS.plan}</span><span id="proj-name"></span></summary>
@@ -46,12 +46,26 @@ export const MARKUP = (services) => `
     <section id="stage">
       <svg id="plan" role="img" aria-label="Planritning av köket">
         <defs><pattern id="stairs" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="var(--stair)"/><line x1="0" x2="10" y1="0" y2="0" stroke="var(--line2)" stroke-width=".5"/></pattern></defs>
-        <g id="g-room"></g><g id="g-items"></g><g id="g-marks"></g><g id="g-edit"></g>
+        <g id="g-room"></g><g id="g-items"></g><g id="g-sun"></g><g id="g-marks"></g><g id="g-edit"></g>
       </svg>
       <div class="tools">
         <button class="z-tool" id="fit">Visa köket</button>
         <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label>
         <label class="only-plan"><input type="checkbox" id="t-tri" checked> Arbetstriangel</label>
+        <label><input type="checkbox" id="t-sun"> Sol och skugga</label>
+      </div>
+      <div class="sunbar" id="sunbar" hidden>
+        <label>Månad <input type="range" id="sun-month" min="1" max="12" step="1"><output id="sun-month-o"></output></label>
+        <label>Klockan <input type="range" id="sun-time" min="240" max="1380" step="15"><output id="sun-time-o"></output></label>
+        <span id="sun-read" class="sun-read"></span>
+      </div>
+      <div class="compass" id="compass" title="Norr. Dra i nålen för att vrida, Skift för steg om 15°." role="slider" aria-label="Riktning mot norr" tabindex="0">
+        <svg viewBox="-50 -50 100 100" aria-hidden="true">
+          <circle r="46" class="c-ring"/>
+          ${[0, 90, 180, 270].map(a => `<line class="c-tick" x1="0" y1="-46" x2="0" y2="-38" transform="rotate(${a})"/>`).join('')}
+          <g id="compass-needle"><path class="c-n" d="M0 -40 L8 0 L-8 0Z"/><path class="c-s" d="M0 40 L8 0 L-8 0Z"/><circle r="3.5" class="c-hub"/><text y="-44" class="c-label" text-anchor="middle">N</text></g>
+        </svg>
+        <output id="compass-o"></output>
       </div>
       <div class="scale">Mått i cm · scrolla för att zooma · dra i ytan för att flytta vyn</div>
       <div id="view3d">

@@ -21,7 +21,7 @@ let undoStack = [], redoStack = [];
 let checks = {list: [], marks: [], tri: null, runs: []};
 let view = {x: 0, y: 0, w: 100, h: 100};
 let mode = '2d';
-const ui = {showUpper: true, showTri: true};
+const ui = {showUpper: true, showTri: true, sun: {on: false, month: new Date().getMonth() + 1, minutes: 14 * 60}};
 let svg = null;
 
 function useRoom() { setRoom(compileRoom(P.room)); }
@@ -73,14 +73,14 @@ function markDirty() {
 function saveDraft() {
   if (!P) return;
   stash();
-  try { localStorage.setItem('chopper.draft', JSON.stringify({P, variant: V.id, mode: mode === '3d' ? '2d' : mode})); } catch (e) {}
+  try { localStorage.setItem('chopper.draft', JSON.stringify({P, variant: V.id, mode: mode === '3d' ? '2d' : mode, sun: ui.sun})); } catch (e) {}
 }
 const getItem = id => V.items.find(i => i.id === id);
 export function selectItem(id) { sel = id; renderItems(); renderMarks(); renderProps(); }
 
 function refresh(full) {
   checks = runChecks(V);
-  renderItems(); renderMarks(); renderProps(); renderChecks(); renderTop(); renderEdit();
+  renderItems(); renderMarks(); renderProps(); renderChecks(); renderTop(); renderEdit(); renderSun(); renderCompass();
   if (full) renderStylePanel();
   if (mode === 'room') renderRoomPanels();
   if (window.K3D) window.K3D.sceneDirty();
@@ -124,6 +124,12 @@ function renderRoom() {
   for (const [t, x, y, fs] of r.labels) s += `<text x="${x}" y="${y}" font-size="${fs}" class="rl" text-anchor="middle">${esc(t)}</text>`;
   g.innerHTML = s;
 }
+// Delningslinjer för en rad: luckor om ungefär 60 cm.
+function runLines(w, d, x0, y0, cls = 'hatch') {
+  const n = Math.max(1, Math.round(w / 60)); let s = '';
+  for (let i = 1; i < n; i++) { const x = x0 + w * i / n; s += `<line class="${cls}" x1="${x}" x2="${x}" y1="${y0}" y2="${-y0}"/>`; }
+  return s;
+}
 function itemSVG(it) {
   const def = defOf(it), k = def.kind, w = W(it), d = D(it), x0 = -w / 2, y0 = -d / 2, rot = it.rot || 0;
   let s = '', label = def.label || '';
@@ -134,11 +140,13 @@ function itemSVG(it) {
     const cls = f === 'dm' ? 'c-dm' : f === 'filler' || f === 'blind' ? 'c-fill' : f === 'oven' ? 'c-tall' : 'c-base';
     s += R(cls) + (f !== 'filler' && f !== 'blind' ? frontLine : '');
     if (f === 'blind') s += `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
-    label = {dm:'DM', oven:'Ugn', sink:'Disk', drawers:'Lådor', door:'', blind:'Hörn', filler:''}[f] ?? '';
+    if (f === 'run') s += runLines(w, d, x0, y0);
+    label = {dm:'DM', oven:'Ugn', sink:'Disk', drawers:'Lådor', door:'', blind:'Hörn', filler:'', run:''}[f] ?? '';
   } else if (k === 'tall') {
     s += R(it.key === 'fridge_free' ? 'c-steel' : 'c-tall') + frontLine + `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
     label = def.label || {fridgefreezer:'Kyl/frys', oven2:'Ugn+mikro', appliance:'Apparat', freefridge:'Kyl/frys', tall:'Hög'}[def.front] || '';
-  } else if (k === 'wall') { s += R('c-upper'); label = ''; }
+  } else if (k === 'wall') { s += R('c-upper') + (def.front === 'run' ? runLines(w, d, x0, y0, 'zone') : ''); label = def.label || ''; }
+  else if (k === 'top') { s += R('c-wood'); label = ''; }
   else if (k === 'hood') { s += R('c-upper') + `<rect class="c-upper" x="-13" y="${y0}" width="26" height="25"/>`; label = 'Fläkt'; }
   else if (k === 'shelfwall') { s += R('c-upper'); label = 'Hylla'; }
   else if (k === 'hob') {
@@ -158,7 +166,7 @@ function itemSVG(it) {
   else if (k === 'roundtable') { s += `<circle class="c-wood" r="${w / 2}"/>`; label = 'Bord'; }
   else if (k === 'chair') s += `<rect class="c-chair" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="${d - 4}" rx="8"/><line class="fl" x1="${x0 + 6}" x2="${-x0 - 6}" y1="${y0 + 4}" y2="${y0 + 4}"/>`;
   else if (k === 'stool') s += `<circle class="c-chair" r="${w / 2 - 3}"/>`;
-  else if (k === 'bench') { s += R('c-bench') + `<rect class="c-cush" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="10"/>`; label = 'Soffa'; }
+  else if (k === 'bench') { s += R('c-bench') + `<rect class="c-cush" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="10"/>`; label = def.label || 'Soffa'; }
   else if (k === 'partition') s += R('c-wallp');
   else if (k === 'door') s += `<line class="door" x1="${x0}" y1="0" x2="${x0}" y2="${w}"/><path class="arc" d="M${-x0} 0 A${w} ${w} 0 0 1 ${x0} ${w}"/>`;
   else if (k === 'shelf') { s += R('c-shelf'); for (let i = 1; i < 3; i++) s += `<line class="zone" x1="${x0}" x2="${-x0}" y1="${y0 + i * d / 3}" y2="${y0 + i * d / 3}"/>`; label = 'Hyllor'; }
@@ -312,6 +320,7 @@ function renderRoomPanels() {
   h += `<div class="two"><label>Takhöjd (cm)<input class="z-input" type="number" id="r-height" min="180" max="500" value="${r.height}"></label>`;
   if (r.editable) h += `<label>Väggtjocklek (cm)<input class="z-input" type="number" id="r-thick" min="5" max="60" value="${r.thick}"></label>`;
   h += `</div>`;
+  h += `<div class="two"><label>Norr (grader)<input class="z-input" type="number" id="r-north" min="0" max="359" step="1" value="${Math.round(northDeg())}"></label><label>Breddgrad<input class="z-input" type="number" id="r-lat" min="-66" max="70" step="0.1" value="${P.room.lat ?? 59.3}"></label></div>`;
   if (r.editable) {
     h += `<p class="meta">Golvyta ${areaOf(r.floor).toFixed(1).replace('.', ',')} m² · ${r.floor.length} väggar</p>`;
     h += `<h2>Lägg till i markerad vägg</h2><div class="tool-row"><button class="z-tool" data-add="window">Fönster</button><button class="z-tool" data-add="door">Dörr</button><button class="z-tool" data-add="opening">Öppning</button></div>`;
@@ -355,6 +364,8 @@ function wireRoomPanels() {
     const id = e.target.id, before = snapshot();
     if (id === 'r-name') { P.room = {...P.room, name: e.target.value.trim()}; commit(before); return; }
     if (id === 'r-height') { const v = Math.max(180, Math.min(500, +e.target.value || 250)); P.room = {...P.room, height: v}; roomChanged(before); }
+    if (id === 'r-north') { P.room = {...P.room, north: ((Math.round(+e.target.value || 0) % 360) + 360) % 360}; commit(before); return; }
+    if (id === 'r-lat') { P.room = {...P.room, lat: Math.max(-66, Math.min(70, +e.target.value || 59.3))}; commit(before); renderSun(); return; }
     if (id === 'r-thick') { const v = Math.max(5, Math.min(60, +e.target.value || 12)); P.room = {...P.room, thick: v}; roomChanged(before); }
   });
   left.addEventListener('click', e => {
@@ -377,6 +388,108 @@ function wireRoomPanels() {
     if (id === 'h-flip') setHole(hh.id, {flip: e.target.checked});
   });
   right.addEventListener('click', e => { if (e.target.closest('#h-del') && rsel?.type === 'hole') delHole(rsel.id); });
+}
+
+
+// ---------- Kompass och sol ----------
+// Norr anges i grader medurs från planens "upp". Solens läge räknas ut för rummets ort (som standard
+// Stockholm), den 15:e i vald månad och vald klocktid (svensk tid, sommartid april–oktober).
+const MONTHS = ['jan', 'feb', 'mars', 'april', 'maj', 'juni', 'juli', 'aug', 'sep', 'okt', 'nov', 'dec'];
+const DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
+const deg = Math.PI / 180;
+export function sunPosition(month, minutes, lat = 59.33, lon = 18.07) {
+  const N = DOY[month - 1], B = 2 * Math.PI * (N - 81) / 364;
+  const eot = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
+  const utc = month >= 4 && month <= 10 ? 2 : 1;
+  const solar = minutes - utc * 60 + 4 * lon + eot;
+  const H = (solar / 4 - 180) * deg, d = 23.45 * Math.sin(2 * Math.PI * (284 + N) / 365) * deg, f = lat * deg;
+  const sinAlt = Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(H);
+  const alt = Math.asin(sinAlt);
+  let az = Math.acos(Math.max(-1, Math.min(1, (Math.sin(d) - sinAlt * Math.sin(f)) / (Math.cos(alt) * Math.cos(f)))));
+  if (Math.sin(H) > 0) az = 2 * Math.PI - az;
+  return {alt, az};
+}
+const northDeg = () => +(P?.room?.north || 0);
+/** The sun for the 3D view and the plan: on/off, height (radians) and the plan direction towards it. */
+export function sunState() {
+  const {alt, az} = sunPosition(ui.sun.month, ui.sun.minutes, P?.room?.lat ?? 59.33, P?.room?.lon ?? 18.07);
+  const n = northDeg() * deg, north = [Math.sin(n), -Math.cos(n)], east = [Math.cos(n), Math.sin(n)];
+  const toSun = [east[0] * Math.sin(az) + north[0] * Math.cos(az), east[1] * Math.sin(az) + north[1] * Math.cos(az)];
+  return {on: ui.sun.on, alt, az, toSun};
+}
+const compassWord = a => ['norr', 'nordost', 'öster', 'sydost', 'söder', 'sydväst', 'väster', 'nordväst'][Math.round(((a / deg) % 360) / 45) % 8];
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+function renderCompass() {
+  const n = northDeg();
+  $('compass-needle')?.setAttribute('transform', `rotate(${n})`);
+  const o = $('compass-o'); if (o) o.textContent = `${Math.round(n)}°`;
+  $('compass')?.setAttribute('aria-valuenow', String(Math.round(n)));
+}
+function renderSun() {
+  const g = $('g-sun'); if (!g) return;
+  $('sunbar').hidden = !ui.sun.on;
+  if (!ui.sun.on || mode === 'room') { g.innerHTML = ''; return; }
+  $('sun-month').value = ui.sun.month; $('sun-time').value = ui.sun.minutes;
+  $('sun-month-o').textContent = MONTHS[ui.sun.month - 1]; $('sun-time-o').textContent = hhmm(ui.sun.minutes);
+  const S = sunState(), r = R.room, [bx, by, bw, bh] = r.bounds;
+  const up = S.alt > 0.005;
+  $('sun-read').textContent = up ? `Solen i ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° upp` : 'Solen är nere';
+  const L = [-S.toSun[0], -S.toSun[1]], ln = Math.hypot(L[0], L[1]) || 1; L[0] /= ln; L[1] /= ln;
+  const inward = {w: [-1, 0], e: [1, 0], n: [0, -1], s: [0, 1]};
+  const patches = [], patchesOther = [], glows = [];
+  for (const w of r.windows) {
+    const iv = inward[w.inner]; if (!iv) continue;
+    const vert = w.inner === 'w' || w.inner === 'e';
+    const fx = w.inner === 'w' ? w.x : w.inner === 'e' ? w.x + w.w : null, fy = w.inner === 'n' ? w.y : w.inner === 's' ? w.y + w.h : null;
+    const a = vert ? [fx, w.y] : [w.x, fy], b = vert ? [fx, w.y + w.h] : [w.x + w.w, fy];
+    const sill = V.sills[w.id] ?? w.sill, head = w.head, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // himmelsljus: ett mjukt sken in genom varje fönster, starkare ju större fönstret är
+    const reach = Math.min(320, 90 + (head - sill) * 1.1), c = [(a[0] + b[0]) / 2 + iv[0] * reach * 0.35, (a[1] + b[1]) / 2 + iv[1] * reach * 0.35];
+    glows.push(`<ellipse cx="${c[0]}" cy="${c[1]}" rx="${vert ? reach * 0.75 : len / 2 + reach * 0.45}" ry="${vert ? len / 2 + reach * 0.45 : reach * 0.75}" fill="url(#skyglow)"/>`);
+    if (!up || L[0] * iv[0] + L[1] * iv[1] < 0.03) continue;
+    const t = Math.tan(S.alt), ds = Math.min(4000, sill / t), dh = Math.min(4000, head / t);
+    const q = [[a[0] + L[0] * ds, a[1] + L[1] * ds], [b[0] + L[0] * ds, b[1] + L[1] * ds], [b[0] + L[0] * dh, b[1] + L[1] * dh], [a[0] + L[0] * dh, a[1] + L[1] * dh]];
+    (w.other ? patchesOther : patches).push(q.map(p => p.map(v => v.toFixed(1)).join(',')).join(' '));
+  }
+  // Köksfönstrens ljus stannar i köket (det går inte genom väggarna till rummen intill); andra fönster lyser upp golvet där de sitter.
+  const poly = P => `<polygon points="${P.map(p => p.join(',')).join(' ')}"/>`;
+  const clip = [r.kitchen, ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => a.poly)].map(poly).join('');
+  const kclip = poly(r.kitchen);
+  const sunPolys = (list, fill) => list.map(p => `<polygon points="${p}" fill="${fill}"/>`).join('');
+  const dark = up ? 0.4 + 0.2 * Math.max(0, 1 - S.alt / (25 * deg)) : 0.66;
+  g.innerHTML = `<defs>
+      <clipPath id="sunclip">${clip}</clipPath>
+      <filter id="sunsoft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.5"/></filter>
+      <radialGradient id="skyglow"><stop offset="0" stop-color="#000" stop-opacity="${up ? 0.75 : 0.25}"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <mask id="sunmask" maskUnits="userSpaceOnUse" x="${bx}" y="${by}" width="${bw}" height="${bh}">
+        <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="#fff"/>
+        ${glows.join('')}
+        <g filter="url(#sunsoft)"><g clip-path="url(#sunkclip)">${sunPolys(patches, '#000')}</g>${sunPolys(patchesOther, '#000')}</g>
+      </mask>
+      <clipPath id="sunkclip">${kclip}</clipPath>
+    </defs>
+    <g clip-path="url(#sunclip)" pointer-events="none">
+      <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="#0e1630" opacity="${dark.toFixed(2)}" mask="url(#sunmask)"/>
+      <g filter="url(#sunsoft)" opacity="0.55" style="mix-blend-mode:multiply"><g clip-path="url(#sunkclip)">${sunPolys(patches, '#ffd27a')}</g>${sunPolys(patchesOther, '#ffd27a')}</g>
+    </g>`;
+}
+function wireSunCompass() {
+  $('t-sun').addEventListener('change', e => { ui.sun.on = e.target.checked; renderSun(); window.K3D?.sceneDirty(); });
+  $('sun-month').addEventListener('input', e => { ui.sun.month = +e.target.value; renderSun(); window.K3D?.sceneDirty(); });
+  $('sun-time').addEventListener('input', e => { ui.sun.minutes = +e.target.value; renderSun(); window.K3D?.sceneDirty(); });
+  const el = $('compass');
+  let drag = null;
+  const angleAt = e => { const b = el.getBoundingClientRect(), x = e.clientX - (b.left + b.width / 2), y = e.clientY - (b.top + b.height / 2); return (Math.atan2(x, -y) / deg + 360) % 360; };
+  const setNorth = (v, live) => { P.room = {...P.room, north: Math.round(((v % 360) + 360) % 360)}; renderCompass(); renderSun(); if (!live) window.K3D?.sceneDirty(); };
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); drag = {before: snapshot()}; });
+  el.addEventListener('pointermove', e => { if (!drag) return; let a = angleAt(e); if (e.shiftKey) a = Math.round(a / 15) * 15; setNorth(a, true); });
+  el.addEventListener('pointerup', () => { if (!drag) return; const d = drag; drag = null; commit(d.before); if (mode === 'room') renderRoomPanels(); });
+  el.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 15 : 1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); const b = snapshot(); setNorth(northDeg() + step); commit(b); }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); const b = snapshot(); setNorth(northDeg() - step); commit(b); }
+  });
 }
 
 // ---------- Mus och tangentbord på planen ----------
@@ -428,7 +541,7 @@ function wirePlan() {
       const F1 = moveEdge(drag.F0, drag.i, [drag.n[0] * off, drag.n[1] * off]);
       if (!floorOk(F1)) return;
       P.room = {...P.room, floor: F1}; drag.moved = off !== 0;
-      useRoom(); renderRoom(); renderEdit(); checks = runChecks(V); renderMarks();
+      useRoom(); renderRoom(); renderEdit(); checks = runChecks(V); renderMarks(); renderSun();
     } else if (drag.type === 'hole') {
       const [px, py] = toPlan(e), E = drag.e, s = (px - E.a[0]) * E.d[0] + (py - E.a[1]) * E.d[1];
       const h = P.room.holes.find(x => x.id === drag.id);
@@ -475,7 +588,11 @@ function addItem(key, at) {
   if (mode === 'room') setMode('2d');
   const before = snapshot();
   const it = {key, x: at ? at[0] : view.x + view.w / 2, y: at ? at[1] : view.y + view.h / 2, rot: 0, id: 'i' + (seq++)};
-  V.items.push(it); snapItem(it, V.items, false); sel = it.id; commit(before);
+  V.items.push(it); snapItem(it, V.items, false); sel = it.id;
+  // En diskbänk kommer med sin diskho, mitt på bänken; den går att flytta längs bänken.
+  const combo = CAT[key].combo;
+  if (combo && CAT[combo]) { const s = {key: combo, x: it.x, y: it.y, rot: it.rot, id: 'i' + (seq++)}; V.items.push(s); snapItem(s, V.items, false); }
+  commit(before);
 }
 function setProp(id, patch) {
   const it = getItem(id); if (!it) return;
@@ -541,11 +658,11 @@ function renderProps() {
   let h = `<div class="ph"><strong>${esc(def.name)}</strong><span>${esc(def.cat)}</span></div>`;
   if (def.info) h += `<p class="info">${esc(def.info)}</p>`;
   if (!def.fixed) {
-    h += `<label>Bredd (cm)<span class="row"><select id="p-wsel">${opt([...new Set([...widths, W(it)])].sort((a, b) => a - b), W(it))}</select>${def.custom || !widths.includes(W(it)) ? `<input id="p-w" type="number" min="5" max="600" step="0.5" value="${W(it)}">` : ''}</span></label>`;
+    h += `<label>${def.free ? 'Längd' : 'Bredd'} (cm)<span class="row"><select id="p-wsel">${opt([...new Set([...widths, W(it)])].sort((a, b) => a - b), W(it))}</select>${def.custom || !widths.includes(W(it)) ? `<input id="p-w" type="number" min="5" max="600" step="${def.free ? 1 : 0.5}" value="${W(it)}" aria-label="Längd i cm">` : ''}</span></label>`;
     if (def.depths) h += `<label>Djup (cm)<select id="p-d">${opt([...new Set([...def.depths, D(it)])].sort((a, b) => a - b), D(it))}</select></label>`;
     if (def.round) h += ``;
   }
-  if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['door','drawers','sink','blind','filler'], it.front || def.front, v => ({door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
+  if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
   h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
@@ -727,7 +844,7 @@ async function setMode(m) {
   mode = m;
   $('ch').dataset.mode = m;
   for (const b of document.querySelectorAll('[data-view]')) { b.setAttribute('aria-pressed', b.dataset.view === m); if (b.dataset.view === m) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
-  renderItems(); renderEdit();
+  renderItems(); renderEdit(); renderSun();
   if (m === 'room') renderRoomPanels();
   if (m === '3d') {
     if (!window.K3D) {
@@ -743,7 +860,7 @@ export async function start(root, ctx) {
   root.innerHTML = MARKUP(ctx.services);
   try { ctx.mountUserButton($('user-btn')); } catch (e) {}
   svg = $('plan');
-  wirePlan(); wireRoomPanels();
+  wirePlan(); wireRoomPanels(); wireSunCompass();
   document.addEventListener('keydown', onKey);
   $('cat-q').addEventListener('input', e => renderCatalog(e.target.value));
   $('cat-list').addEventListener('click', e => { const b = e.target.closest('.card'); if (b) addItem(b.dataset.key); });
@@ -794,7 +911,7 @@ export async function start(root, ctx) {
   if (!P) {
     try {
       const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
-      if (d && d.P && d.P.room) { openProject(d.P, d.variant); P.dirty = !!d.P.dirty; startMode = d.mode || '2d'; renderTop(); }
+      if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; startMode = d.mode || '2d'; renderTop(); }
     } catch (e) {}
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }

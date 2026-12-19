@@ -48,7 +48,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .z-logo { display: flex; align-items: center; color: var(--_theme---text); text-decoration: none; }
 .ch-logo { gap: 10px; }
 .ch-logo .z-waffle-mark { width: 30px; height: 30px; }
-.ch-word { font-family: var(--font-display); font-weight: 700; font-size: 22px; letter-spacing: -0.02em; line-height: 1; }
+.ch-logo-svg { display: block; flex: none; }
 .ch-tag { font-size: 11.5px; color: var(--_theme---text-muted); white-space: nowrap; align-self: flex-end; margin-bottom: 3px; }
 .z-divider { width: 1px; height: 24px; background: var(--_theme---border); flex: none; }
 .z-spacer { flex: 1; }
@@ -92,7 +92,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .z-waffle-mark { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; color: #fff; }
 .z-waffle-mark svg { display: block; width: 56%; }
 .z-waffle-mark.intus svg { width: 75%; }
-.z-waffle-mark.chopper svg { width: 64%; }
+.z-waffle-mark.chopper svg { width: 62%; }
 .z-waffle-mark.probe { background: var(--_theme---text); color: var(--_theme---background); }
 .z-waffle-mark.intus { background: #5a3ff2; }
 .z-waffle-mark.chopper { background: var(--ch-orange); }
@@ -144,6 +144,6 @@ select { width: auto; padding-right: 26px; }
 }
 @media (max-width: 767px) {
   .z-app-header { gap: 8px; padding: 0 8px; }
-  .ch-word { display: none; }
+  .ch-logo-svg { height: 24px; width: auto; }
   .save-state { display: none; }
 }

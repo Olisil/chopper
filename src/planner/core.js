@@ -325,7 +325,7 @@ export function runChecks(V) {
 export function stats(V) {
   const it = V.items;
   const sumW = f => it.filter(f).reduce((s, i) => s + W(i), 0);
-  const bench = sumW(i => isRun(i)) + sumW(i => kindOf(i) === 'tabletop');
+  const bench = sumW(i => isRun(i)) + sumW(i => ['tabletop','top'].includes(kindOf(i)));
   const seats = it.filter(i => tagsOf(i).includes('chair')).length + Math.floor(it.filter(i => kindOf(i) === 'bench').reduce((s, i) => s + W(i) / 50, 0));
   return [
     ['Bänkskiva', (bench / 100).toFixed(1).replace('.', ',') + ' m'],

@@ -15,6 +15,14 @@ export const DEFAULT_STYLE = {front:'vit', handle:'stal', worktop:'kvarts', floo
 // ---------- Katalog ----------
 // kind styr ritning/3D, snap: wall | free | inset, need = fri yta framför (cm), tags för kontroller
 export const CATALOG = [
+  // Rader i valfri längd: delas i luckor om ungefär 60 cm. Längden skrivs in fritt (free).
+  {cat:'Bänkar i valfri längd', key:'run_base', name:'Bänk med underskåp', kind:'base', front:'run', widths:[60,90,120,150,180,240], free:true, custom:true, w:120, d:60, depths:[35,40,47,60,65], z0:0, h:90, snap:'wall', need:110, info:'Bänkskåp och bänkskiva i en rad. Skriv in längden; luckorna delas om ungefär 60 cm.'},
+  {cat:'Bänkar i valfri längd', key:'run_sinkbench', name:'Diskbänk med diskho', kind:'base', front:'run', widths:[80,100,120,150,180], free:true, custom:true, w:120, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:110, combo:'sink_1', info:'En bänk i valfri längd med en diskho (50 × 40) som går att flytta längs bänken.'},
+  {cat:'Bänkar i valfri längd', key:'run_wall', name:'Överskåp', kind:'wall', front:'run', widths:[60,90,120,150,180,240], free:true, custom:true, w:120, d:35, depths:[30,35,40], z0:150, h:70, snap:'wall'},
+  {cat:'Bänkar i valfri längd', key:'garage', name:'Apparatskåp på bänken', kind:'wall', front:'tambour', widths:[40,50,60,80], free:true, custom:true, w:60, d:40, depths:[30,35,40], z0:90, h:50, snap:'wall', label:'Apparat', info:'Skåp med jalusi som står på bänkskivan, för kaffebryggare och brödrost.'},
+  {cat:'Bänkar i valfri längd', key:'counter_top', name:'Bänkskiva / sittöverhäng', kind:'top', widths:[60,100,140,180,240], free:true, custom:true, w:140, d:25, depths:[20,25,30,40,60], z0:0, h:90, snap:'free', info:'En fri bänkskiva i bänkhöjd, till exempel som sittöverhäng på en köksö.'},
+  {cat:'Bänkar i valfri längd', key:'bench_built', name:'Platsbyggd bänk', kind:'bench', label:'Sittbänk', widths:[80,100,115,140,180], free:true, custom:true, w:115, d:40, depths:[35,40,45,50,60], z0:0, h:85, snap:'wall', info:'Sittbänk byggd längs en vägg eller under ett fönster.'},
+
   {cat:'Bänkskåp', key:'base_door', name:'Bänkskåp med dörr', kind:'base', front:'door', widths:[20,30,40,50,60,80], w:60, d:60, depths:[35,40,47,60,65], z0:0, h:90, snap:'wall', need:110},
   {cat:'Bänkskåp', key:'base_drawers', name:'Bänkskåp med lådor', kind:'base', front:'drawers', widths:[40,50,60,80,100], w:60, d:60, depths:[35,40,47,60,65], z0:0, h:90, snap:'wall', need:110},
   {cat:'Bänkskåp', key:'base_sink', name:'Diskbänksskåp', kind:'base', front:'sink', widths:[60,80,100], w:80, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:110},
@@ -41,7 +49,7 @@ export const CATALOG = [
   {cat:'Vitvaror', key:'sink_1', name:'Diskho 50 × 40 (1 ho)', kind:'sink', model:'single', w:54, d:54, fixed:true, z0:90, h:1, snap:'inset', tags:['sink'], info:'Ho 50 × 40, utvändigt 54 × 44 plus blandare. Passar i 60-skåp.'},
   {cat:'Vitvaror', key:'sink_2', name:'Diskho dubbel 34 + 34', kind:'sink', model:'double', w:77, d:54, fixed:true, z0:90, h:1, snap:'inset', tags:['sink']},
 
-  {cat:'Öar och bord', key:'island', name:'Köksö / halvö', kind:'island', widths:[120,150,180,200,240,260], custom:true, w:200, d:90, depths:[60,65,90,100,120], z0:0, h:90, snap:'free', need:110},
+  {cat:'Öar och bord', key:'island', name:'Köksö / halvö', kind:'island', widths:[120,144,150,180,200,240,260], free:true, custom:true, w:200, d:90, depths:[60,65,66,90,100,120], z0:0, h:90, snap:'free', need:110},
   {cat:'Öar och bord', key:'table_section', name:'Bordsdel 75 cm (på ö)', kind:'tabletop', widths:[100,120,160,200], custom:true, w:160, d:55, depths:[40,55,60,75], z0:0, h:75, snap:'free'},
   {cat:'Öar och bord', key:'table_rect', name:'Bord', kind:'table', widths:[80,120,140,160,180], custom:true, w:120, d:80, depths:[70,75,80,90], z0:0, h:75, snap:'free', tags:['table']},
   {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'roundtable', widths:[80,90,100,110,120], w:110, d:110, z0:0, h:75, snap:'free', tags:['table'], round:true},
