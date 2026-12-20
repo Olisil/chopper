@@ -164,7 +164,45 @@ export async function import3D() {
     fabric: () => mat('fabric', () => std('#7A7F76', 0.95)),
     seat: () => mat('seat', () => std('#B9A88E', 0.8)),
   };
-  const frontMat = it => surface(optVal('front', it.color || V.style.front), 0.45);
+  // luckornas färg: en ur listan, en egen färg (för hela köket eller ett skåp), med matt, halvmatt eller blank yta
+  const FINISH = {matt: 0.78, halvmatt: 0.42, blank: 0.12};
+  function frontSpec(it) {
+    const k = it.color || V.style.front;
+    if (k && k.startsWith('#')) return k;
+    if (k === 'egen') return V.style.frontColor || '#D9CFA6';
+    return optVal('front', k);
+  }
+  function frontMat(it) {
+    const spec = frontSpec(it), fin = V.style.finish || 'matt';
+    if (!spec.startsWith('#')) return surface(spec, 0.45);
+    if (fin === 'blank') return mat('fb' + spec, () => new THREE.MeshPhysicalMaterial({color: spec, roughness: 0.14, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04}));
+    return surface(spec, FINISH[fin] ?? 0.78);
+  }
+  // en lucka eller lådfront i vald stil: slät, shaker (ram med nedsänkt spegel), smal shaker, spegeldörr eller spårad
+  function frontPanel(par, it, w, h, t, x, y, zc) {
+    const m = frontMat(it), st = V.style.frontstyle || 'slat';
+    if (st === 'slat' || w < 0.12 || h < 0.09) return box(par, w, h, t, m, x, y, zc);
+    if (st === 'spar') {
+      box(par, w, h, t, m, x, y, zc);
+      const base = frontSpec(it), gm = base.startsWith('#') ? mat('groove' + base, () => std(new THREE.Color(base).multiplyScalar(0.72), 0.8)) : mat('grooveDark', () => std('#00000055', 0.8, 0, {transparent: true, opacity: 0.25}));
+      const n = Math.max(2, Math.round(w / 0.035));
+      for (let i = 1; i < n; i++) box(par, 0.004, h - 0.002, 0.002, gm, x - w / 2 + w * i / n, y, zc + t / 2 + 0.0006);
+      return;
+    }
+    const r = st === 'shakersmal' ? Math.min(0.035, w * 0.12, h * 0.2) : Math.min(0.07, w * 0.16, h * 0.22);
+    box(par, w, h, t * 0.5, m, x, y, zc - t * 0.25);
+    box(par, w, r, t, m, x, y + h / 2 - r / 2, zc); box(par, w, r, t, m, x, y - h / 2 + r / 2, zc);
+    box(par, r, h - 2 * r, t, m, x - w / 2 + r / 2, y, zc); box(par, r, h - 2 * r, t, m, x + w / 2 - r / 2, y, zc);
+    // skuggfog längs ramens insida, så att spegeln syns även utan skarpa skuggor
+    const base = frontSpec(it), sm = base.startsWith('#') ? mat('shade' + base, () => std(new THREE.Color(base).multiplyScalar(0.62), 0.85)) : mat('shadeDark', () => std('#000000', 0.9, 0, {transparent: true, opacity: 0.18}));
+    const iw = w - 2 * r, ih = h - 2 * r, zf = zc + 0.0006;
+    box(par, iw, 0.004, 0.001, sm, x, y + ih / 2 - 0.002, zf); box(par, 0.004, ih, 0.001, sm, x - iw / 2 + 0.002, y, zf);
+    box(par, iw, 0.002, 0.001, sm, x, y - ih / 2 + 0.001, zf); box(par, 0.002, ih, 0.001, sm, x + iw / 2 - 0.001, y, zf);
+    if (st === 'spegel' && w - 2 * r > 0.08 && h - 2 * r > 0.08) {
+      box(par, w - 2 * r - 0.02, h - 2 * r - 0.02, t * 0.85, m, x, y, zc - t * 0.075);
+      box(par, w - 2 * r - 0.06, h - 2 * r - 0.06, t, m, x, y, zc);
+    }
+  }
 
   function uvBox(w, h, d, meters) {
     const g = new THREE.BoxGeometry(w, h, d);
@@ -184,11 +222,18 @@ export async function import3D() {
   }
 
   // ----- fronter och handtag -----
+  let knobGeo = null;
   function handle(g, x, y, z, vertical, len = 0.16) {
     const hs = V.style.handle;
     if (hs === 'inget') return;
-    if (hs === 'greppl') { box(g, vertical ? 0.012 : Math.max(0.1, len * 2.2), vertical ? 0.25 : 0.012, 0.004, M_.blackmetal(), x, y, z + 0.002); return; }
-    if (hs === 'massing') { cyl(g, 0.012, 0.025, M_.brass(), x, y, z + 0.0125, Math.PI / 2); return; }
+    // grepplisten håller sig inom fronten: lika lång som handtaget hade varit
+    if (hs === 'greppl') { box(g, vertical ? 0.012 : Math.max(0.1, Math.min(len * 2, 0.6)), vertical ? Math.min(0.25, len) : 0.012, 0.004, M_.blackmetal(), x, y, z + 0.002); return; }
+    if (hs === 'massing' || hs === 'knopp_stal' || hs === 'knopp_svart') { // rund knopp på en kort hals
+      const km = hs === 'massing' ? M_.brass() : hs === 'knopp_svart' ? M_.blackmetal() : M_.steel();
+      cyl(g, 0.0055, 0.02, km, x, y, z + 0.01, Math.PI / 2, 0, 12);
+      const b = new THREE.Mesh(knobGeo ||= new THREE.SphereGeometry(0.0145, 20, 14), km); b.scale.z = 0.85; b.position.set(x, y, z + 0.031); b.castShadow = true; g.add(b);
+      return;
+    }
     const m = hs === 'svart' ? M_.blackmetal() : M_.steel();
     const L = vertical ? Math.min(len, 0.3) : Math.min(len, 0.4);
     cyl(g, 0.006, L, m, x, y, z + 0.032, vertical ? 0 : 0, vertical ? 0 : Math.PI / 2, 12);
@@ -218,7 +263,7 @@ export async function import3D() {
     hinge = hingeOf(it, hinge);
     const t = 0.019, gap = 0.003, h0 = hinge === 'l' ? x - w / 2 : x + w / 2;
     const p = frontPivot(g, 'door', hinge, [h0, 0, z]);
-    box(p, w - gap, h - gap, t, frontMat(it), x - h0, y, t / 2);
+    frontPanel(p, it, w - gap, h - gap, t, x - h0, y, t / 2);
     const hx = (hinge === 'l' ? x + w / 2 - 0.05 : x - w / 2 + 0.05) - h0;
     if (handleAt === 'top') handle(p, x - h0, y + h / 2 - 0.05, t, false, Math.min(0.3, w * 0.5));
     else if (handleAt === 'bottom') handle(p, hx, y - h / 2 + 0.07, t, true, 0.12);
@@ -227,7 +272,7 @@ export async function import3D() {
   }
   function drawer(g, it, x, y, w, h, z, depth = 0.46) {
     const t = 0.019, p = frontPivot(g, 'drawer', null, [0, 0, z], Math.min(0.42, depth * 0.85));
-    box(p, w - 0.003, h - 0.003, t, frontMat(it), x, y, t / 2);
+    frontPanel(p, it, w - 0.003, h - 0.003, t, x, y, t / 2);
     handle(p, x, y + h / 2 - Math.min(0.06, h / 3), t, false, Math.min(0.32, w * 0.45));
     // lådan bakom fronten syns när den dras ut
     const bh = Math.max(0.06, h - 0.07), bw = w - 0.05, bd = depth, inner = M_.carcass();
@@ -312,6 +357,67 @@ export async function import3D() {
     return m;
   }
 
+  // ----- krukväxter: enkel kruka med jord, och växten byggd av enkla former -----
+  const POTS = {terrakotta: ['#B8643F', 0.85], vit: ['#EFEDE8', 0.55], svart: ['#222324', 0.6], gron: ['#5E7F63', 0.25], gra: ['#9A9893', 0.9]};
+  const leafGeo = {};
+  const lg = (k, make) => leafGeo[k] ||= make();
+  function plant(g, it, def, w, d, h, y0) {
+    const [pc, pr] = POTS[it.pot || def.pot_c] || POTS.terrakotta, potM = mat('pot' + pc, () => std(pc, pr));
+    const P = (def.pot || 14) * M, ph = Math.min(P * 0.95, h * 0.4);
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(P / 2, P * 0.38, ph, 28), potM); pot.position.set(0, y0 + ph / 2, 0); pot.castShadow = pot.receiveShadow = true; g.add(pot);
+    cyl(g, P / 2 + 0.004, 0.012, potM, 0, y0 + ph - 0.006, 0, 0, 0, 28);
+    cyl(g, P / 2 - 0.006, 0.004, mat('soil', () => std('#3b2a1f', 0.95)), 0, y0 + ph - 0.012, 0, 0, 0, 24);
+    const top = y0 + ph, green = c => mat('leaf' + c, () => std(c, 0.65, 0, {side: THREE.DoubleSide}));
+    rnd = (it.x * 7 + it.y * 13) | 0 || 7;
+    const add = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.set(sx, sy, sz); o.castShadow = true; g.add(o); return o; };
+    const sph = lg('sph', () => new THREE.SphereGeometry(1, 12, 9)), stem = lg('stem', () => new THREE.CylinderGeometry(0.003, 0.004, 1, 6));
+    const leaf = lg('leaf', () => { const s = new THREE.Shape(); s.moveTo(0, 0); s.quadraticCurveTo(0.5, 0.45, 0, 1); s.quadraticCurveTo(-0.5, 0.45, 0, 0); return new THREE.ShapeGeometry(s, 8); });
+    const H2 = h - ph, R2 = Math.max(w, d) / 2;
+    switch (def.model) {
+      case 'pelargon': {
+        for (let i = 0; i < 14; i++) { const a = rand() * 6.28, r = rand() * R2 * 0.6; add(sph, green('#4f7a3a'), Math.cos(a) * r, top + 0.04 + rand() * H2 * 0.55, Math.sin(a) * r, 0, 0, 0, 0.045, 0.03, 0.045); }
+        for (let i = 0; i < 6; i++) { const a = rand() * 6.28, r = rand() * R2 * 0.5; add(sph, mat('pel', () => std('#d8323f', 0.6)), Math.cos(a) * r, top + H2 * (0.7 + rand() * 0.3), Math.sin(a) * r, 0, 0, 0, 0.03, 0.025, 0.03); }
+        break;
+      }
+      case 'basilika': for (let i = 0; i < 26; i++) { const a = rand() * 6.28, r = rand() * R2 * 0.7; add(sph, green('#5d9b3b'), Math.cos(a) * r, top + 0.02 + rand() * H2 * 0.85, Math.sin(a) * r, 0, 0, 0, 0.025, 0.018, 0.025); } break;
+      case 'kaktus': {
+        const cm = green('#4e7d4f');
+        add(lg('cact', () => new THREE.CylinderGeometry(1, 1, 1, 12)), cm, 0, top + H2 / 2, 0, 0, 0, 0, P * 0.3, H2, P * 0.3);
+        add(sph, cm, 0, top + H2, 0, 0, 0, 0, P * 0.3, P * 0.3, P * 0.3);
+        add(lg('cact', () => new THREE.CylinderGeometry(1, 1, 1, 12)), cm, P * 0.32, top + H2 * 0.55, 0, 0, 0, 0, P * 0.15, H2 * 0.35, P * 0.15);
+        break;
+      }
+      case 'svarmor': for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.28 + rand() * 0.4, r = P * 0.18, hh = H2 * (0.65 + rand() * 0.35); add(leaf, green('#3f6b40'), Math.cos(a) * r, top, Math.sin(a) * r, Math.cos(a) * 0.12, -a + Math.PI / 2, Math.sin(a) * 0.12, 0.05 / 0.5 * 0.9, hh, 1); } break;
+      case 'aloe': for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.28, tilt = 0.5 + rand() * 0.5; add(leaf, green('#7a9c7a'), 0, top, 0, -tilt, -a, 0, 0.05, H2 * 0.9, 1).rotation.order = 'YXZ'; } break;
+      case 'orkide': {
+        for (let i = 0; i < 4; i++) add(leaf, green('#3d6a3a'), 0, top + 0.01, 0, -1.2, i * 1.6, 0, 0.06, 0.14, 1).rotation.order = 'YXZ';
+        add(stem, mat('orkStem', () => std('#4a5a30', 0.7)), 0.02, top + H2 * 0.5, 0, 0, 0, -0.08, 1, H2, 1);
+        for (let i = 0; i < 6; i++) add(sph, mat('ork', () => std('#f4eef2', 0.5)), 0.03 + i * 0.022, top + H2 * (0.75 + i * 0.03), 0.01 * (i % 2), 0, 0, 0, 0.022, 0.02, 0.008);
+        break;
+      }
+      case 'pilea': for (let i = 0; i < 18; i++) { const a = rand() * 6.28, r = rand() * R2 * 0.75, yy = top + 0.04 + rand() * H2 * 0.85; add(stem, green('#5d8a3d'), Math.cos(a) * r / 2, (top + yy) / 2, Math.sin(a) * r / 2, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5, 1, yy - top, 1); add(lg('disc', () => new THREE.CircleGeometry(1, 16)), green('#5f9a45'), Math.cos(a) * r, yy, Math.sin(a) * r, -Math.PI / 2 + (rand() - 0.5) * 0.6, 0, 0, 0.035, 0.035, 1); } break;
+      case 'gullranka': {
+        for (let i = 0; i < 8; i++) {
+          const a = rand() * 6.28; let x = Math.cos(a) * P * 0.4, z = Math.sin(a) * P * 0.4, y = top + 0.04;
+          for (let j = 0; j < 7; j++) { add(leaf, green(j % 2 ? '#6a9a3a' : '#8bb34a'), x, y, z, 0.6, a, 0, 0.05, 0.06, 1); x += Math.cos(a) * 0.03; z += Math.sin(a) * 0.03; y -= j < 2 ? 0 : 0.045; }
+        }
+        break;
+      }
+      case 'monstera': for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.28 + rand() * 0.3, len = H2 * (0.55 + rand() * 0.4), lx = Math.cos(a) * R2 * 0.55, lz = Math.sin(a) * R2 * 0.55; add(stem, green('#4c7a3c'), lx / 2, top + len / 2, lz / 2, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5, 2, len, 2); add(leaf, green('#2f5f34'), lx, top + len, lz, -0.9, -a + Math.PI / 2, 0, 0.36, 0.34, 1).rotation.order = 'YXZ'; } break;
+      case 'fikus': case 'oliv': {
+        const trunk = def.model === 'oliv' ? H2 * 0.5 : H2 * 0.35;
+        add(lg('trunk', () => new THREE.CylinderGeometry(0.012, 0.018, 1, 8)), mat('bark', () => std('#6b5843', 0.9)), 0, top + trunk / 2, 0, 0, 0, 0, 1, trunk, 1);
+        const n = def.model === 'oliv' ? 110 : 22, col = def.model === 'oliv' ? '#8a9a76' : '#36632f';
+        for (let i = 0; i < n; i++) {
+          const a = rand() * 6.28, r = rand() * R2 * 0.8, yy = top + trunk + rand() * (H2 - trunk);
+          if (def.model === 'oliv') add(sph, green(col), Math.cos(a) * r, yy, Math.sin(a) * r, rand(), rand() * 3, 0, 0.034, 0.012, 0.016);
+          else add(leaf, green(col), Math.cos(a) * r * 0.7, yy, Math.sin(a) * r * 0.7, -0.4 - rand() * 0.6, -a, 0, 0.2, 0.26, 1).rotation.order = 'YXZ';
+        }
+        break;
+      }
+    }
+  }
+
   // ----- apparater på bänken: kaffebryggare och espressomaskiner -----
   const APPL_COLORS = {steel: ['#C9CBCE', 0.28, 1], black: ['#1E1F21', 0.45, 0.3], white: ['#EDEBE6', 0.4, 0], red: ['#B3261E', 0.35, 0.2], creme: ['#E8DCC4', 0.4, 0], mint: ['#A9CFC0', 0.4, 0]};
   function appliance(g, it, def, w, d, h, y0) {
@@ -383,7 +489,7 @@ export async function import3D() {
       else if (f === 'dm') {
         // diskmaskinen: luckan fälls ned
         const p = frontPivot(g, 'flap', null, [0, y0, zf]);
-        box(p, w - 0.003, fh - 0.003, 0.019, frontMat(it), 0, fh / 2, 0.0095); handle(p, 0, fh - 0.06, 0.019, false, Math.min(0.32, w * 0.45));
+        frontPanel(p, it, w - 0.003, fh - 0.003, 0.019, 0, fh / 2, 0.0095); handle(p, 0, fh - 0.06, 0.019, false, Math.min(0.32, w * 0.45));
         box(g, w - 0.05, fh - 0.06, d - 0.1, mat('dmIn', () => std('#B7BABD', 0.35, 0.8)), 0, y0 + fh / 2, -0.04);
       }
       else if (f === 'oven') { drawer(g, it, 0, y0 + 0.085, w, 0.17, zf, d - 0.1); box(g, w - 0.006, 0.59, 0.02, M_.black(), 0, y0 + 0.17 + 0.3, zf + 0.01); cyl(g, 0.008, w * 0.8, M_.steel(), 0, y0 + 0.17 + 0.53, zf + 0.045, 0, Math.PI / 2, 12); }
@@ -532,6 +638,8 @@ export async function import3D() {
         const hh = 0.1 + rand() * 0.14, c = ['#C9B08A', '#E8E2D4', '#9AA58E', '#B5654A', '#E7D7B0'][Math.floor(rand() * 5)];
         cyl(g, 0.035, hh, mat('jar' + c, () => std(c, 0.5)), x, 0.13 + i * 0.38 + hh / 2, 0, 0, 0, 16);
       }
+    } else if (k === 'plant') {
+      plant(g, it, def, w, d, h, Z0(it) * M);
     } else if (k === 'appliance') {
       appliance(g, it, def, w, d, h, Z0(it) * M);
     } else if (k === 'radiator') {

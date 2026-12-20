@@ -236,6 +236,11 @@ function itemSVG(it) {
     s += R(it.key === 'fridge_free' || def.front === 'winefree' ? 'c-steel' : 'c-tall') + frontLine + `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
     label = def.label || {fridgefreezer:'Kyl/frys', oven2:'Ugn+mikro', appliance:'Apparat', freefridge:'Kyl/frys', tall:'Hög'}[def.front] || '';
   } else if (k === 'wall') { s += R('c-upper') + (def.front === 'run' ? runLines(w, d, x0, y0, 'zone') : ''); label = def.label || ''; }
+  else if (k === 'plant') {
+    const pr = (def.pot || 14) / 2;
+    s += `<circle class="c-leaf" cx="0" cy="0" r="${Math.max(w, d) / 2}"/><circle class="c-pot" cx="0" cy="0" r="${pr}"/>`;
+    label = def.name.split(' (')[0];
+  }
   else if (k === 'appliance') {
     s += `<rect class="c-appl" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="2"/>`;
     if (def.model === 'moccamaster') s += `<circle class="c-applin" cx="0" cy="${d / 2 - 8.5}" r="6"/>`;
@@ -1097,7 +1102,14 @@ function renderProps() {
   if (['base'].includes(def.kind) && !['dm','oven','wineglass','winedoor'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (hasDoors(it)) h += `<label>Luckornas gångjärn<select id="p-hinge">${[['', W(it) > 61 && !['run'].includes(it.front || def.front) ? 'Standard (dubbla utåt)' : 'Standard'], ['l', 'Vänster'], ['r', 'Höger']].map(([v, n]) => `<option value="${v}"${(it.hinge || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
   if (def.kind === 'appliance') h += `<label>Färg<select id="p-acolor">${[['steel', 'Rostfritt'], ['black', 'Svart'], ['white', 'Vit'], ['creme', 'Crème'], ['red', 'Röd'], ['mint', 'Mint']].map(([v, n]) => `<option value="${v}"${(it.acolor || def.acolor || 'steel') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
-  if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+  if (['base','tall','wall','island','bench'].includes(def.kind)) {
+    const own = it.color?.startsWith('#');
+    h += `<label>Färg<span class="row"><select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.filter(([k]) => k !== 'egen').map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="#"${own ? ' selected' : ''}>Egen färg…</option></select>${own ? `<input type="color" id="p-hex" value="${esc(it.color)}" aria-label="Egen färg">` : ''}</span></label>`;
+  }
+  if (def.kind === 'plant') {
+    h += `<label>Kruka<select id="p-pot">${[['terrakotta', 'Terrakotta'], ['vit', 'Vit'], ['svart', 'Svart'], ['gron', 'Grön glaserad'], ['gra', 'Grå betong']].map(([v, n]) => `<option value="${v}"${(it.pot || def.pot_c) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    h += `<label>Står på höjd (cm)<span class="row"><input type="number" id="p-z0" min="0" max="250" step="1" value="${Z0(it)}"></span></label><div class="tool-row"><button class="z-btn z-btn-sm" data-z0="0">Golvet</button><button class="z-btn z-btn-sm" data-z0="90">Bänken</button><button class="z-btn z-btn-sm" data-z0="sill">Fönsterbänken</button></div>`;
+  }
   if (def.kind === 'door') h += `<label class="check"><input type="checkbox" id="p-open"${it.open === false ? '' : ' checked'}> Öppen <small class="muted">(eller klicka på dörren)</small></label>`;
   h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
@@ -1119,7 +1131,24 @@ function renderProps() {
   }));
   on('p-front', 'change', e => setProp(it.id, {front: e.target.value}));
   on('p-open', 'change', e => setProp(it.id, {open: e.target.checked}));
-  on('p-color', 'change', e => setProp(it.id, {color: e.target.value || undefined}));
+  on('p-color', 'change', e => setProp(it.id, {color: e.target.value === '#' ? (it.color?.startsWith('#') ? it.color : '#D9CFA6') : (e.target.value || undefined)}));
+  on('p-hex', 'change', e => setProp(it.id, {color: e.target.value}));
+  on('p-pot', 'change', e => setProp(it.id, {pot: e.target.value}));
+  on('p-z0', 'change', e => setProp(it.id, {z0: Math.max(0, Math.min(250, +e.target.value || 0))}));
+  box.querySelectorAll('[data-z0]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.z0 !== 'sill') return setProp(it.id, {z0: +b.dataset.z0});
+    // närmaste fönster: ställ krukan i fönstersmygen på dess bröstning
+    let best = null;
+    for (const w of R.room.windows) {
+      const cx = Math.max(w.x, Math.min(w.x + w.w, it.x)), cy = Math.max(w.y, Math.min(w.y + w.h, it.y)), dd = Math.hypot(cx - it.x, cy - it.y);
+      if (!best || dd < best.dd) best = {dd, w, c: [cx, cy]};
+    }
+    if (!best || best.dd > 150) return toast('Inget fönster i närheten. Flytta krukan närmare ett fönster först.');
+    const w = best.w, vert = w.w < w.h, sill = V.sills?.[w.id] ?? w.sill;
+    const x = vert ? w.x + w.w / 2 : Math.max(w.x + W(it) / 2, Math.min(w.x + w.w - W(it) / 2, it.x));
+    const y = vert ? Math.max(w.y + D(it) / 2, Math.min(w.y + w.h - D(it) / 2, it.y)) : w.y + w.h / 2;
+    setProp(it.id, {z0: sill, x: Math.round(x), y: Math.round(y)});
+  }));
   on('p-rot', 'change', e => setProp(it.id, {rot: ((+e.target.value % 360) + 360) % 360}));
   on('p-rl', 'click', () => rotateSel(-90)); on('p-rr', 'click', () => rotateSel(90));
   on('p-dup', 'click', dupSel); on('p-del', 'click', delSel);
@@ -1133,8 +1162,9 @@ function renderChecks() {
   $('stats').innerHTML = stats(V).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 function renderStylePanel() {
-  const names = {front:'Luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
-  $('style').innerHTML = Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${V.style[k] === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`).join('')
+  const names = {front:'Luckor', frontstyle:'Luckstil', finish:'Yta på luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
+  $('style').innerHTML = Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${(V.style[k] ?? DEFAULT_STYLE[k]) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
+      + (k === 'front' && V.style.front === 'egen' ? `<label>Egen färg<span class="row"><input type="color" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" aria-label="Luckornas färg"><input class="z-input hex" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" maxlength="7" aria-label="Färgkod"></span></label>` : '')).join('')
     + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="z-input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
 }
 
@@ -1366,6 +1396,7 @@ export async function start(root, ctx) {
   });
   $('style').addEventListener('change', e => {
     const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
+    if (s === 'frontColor' && !/^#[0-9a-f]{6}$/i.test(e.target.value)) return toast('Skriv färgen som #rrggbb');
     if (s) V.style[s] = e.target.value;
     if (w) V.sills[w] = +e.target.value;
     commit(before);

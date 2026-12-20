@@ -11,7 +11,9 @@ export const Z0 = item => item.z0 ?? defOf(item).z0;
 export const H = item => item.h ?? (defOf(item).kind === 'partition' && R.room ? R.room.height : defOf(item).h);
 export const kindOf = item => defOf(item).kind;
 export const tagsOf = item => defOf(item).tags || [];
-export const isFloorItem = item => Z0(item) < 100 && !['hob','sink'].includes(kindOf(item));
+// Det som står på golvet och tar plats framför skåp och i passager. Apparater och krukväxter på
+// bänken eller fönsterbänken räknas inte; en stor kruka på golvet gör det.
+export const isFloorItem = item => Z0(item) < 100 && !['hob','sink','appliance'].includes(kindOf(item)) && !(kindOf(item) === 'plant' && Z0(item) > 0);
 export const isRun = item => ['base','island'].includes(kindOf(item));
 /** Corner radii of a table in local corners [back-left, back-right, front-right, front-left], each at most half the shortest side. */
 export function radiiOf(item) {
@@ -255,7 +257,7 @@ export function runChecks(V) {
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
     const a = items[i], b = items[j], ka = kindOf(a), kb = kindOf(b);
     const pair = [ka, kb].sort().join('+');
-    if (['hob','sink'].includes(ka) || ['hob','sink'].includes(kb)) continue;
+    if (['hob','sink','plant'].includes(ka) || ['hob','sink','plant'].includes(kb)) continue; // växter får stå där de står
     // stolar och barstolar får stå in under bord, öar och bänkskivor; en fri bänkskiva får ligga på en ö eller bänk
     const seat = k => ['chair','stool'].includes(k), surface = k => ['roundtable','table','tabletop','top','island','bench'].includes(k);
     if ((seat(ka) && (surface(kb) || seat(kb))) || (seat(kb) && surface(ka))) continue;
@@ -265,7 +267,7 @@ export function runChecks(V) {
       add('err', 'Krock', `${defOf(a).name} och ${defOf(b).name} går in i varandra.`, [a.id, b.id], {type:'hit', ids:[a.id, b.id]});
   }
   for (const a of items) {
-    if (!['partition','door'].includes(kindOf(a)) && R.room.walls.some(P => polyIntersectsPoly(footprint(a, 1.2), P)))
+    if (!['partition','door','plant'].includes(kindOf(a)) && R.room.walls.some(P => polyIntersectsPoly(footprint(a, 1.2), P)))
       add('err', 'Går in i vägg', `${defOf(a).name} sticker in i en vägg.`, [a.id], {type:'hit', ids:[a.id]});
   }
   // 2 Fri yta framför skåp och vitvaror

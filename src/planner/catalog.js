@@ -2,15 +2,17 @@
 // ---------- Material och stil ----------
 export const STYLE_OPTIONS = {
   front: [
-    ['vit','Vit matt','#EEEDE8'],['kritvit','Kritvit','#F8F7F3'],['ljusgra','Ljusgrå','#C9C7C1'],['salvia','Salviagrön','#9DAA94'],
-    ['morkgron','Mörkgrön','#3E5246'],['marin','Marinblå','#2F3E52'],['antracit','Antracit','#3A3B3D'],['ek','Ek','wood:oak'],['valnot','Valnöt','wood:walnut'],['svart','Svart','#1E1E1F']],
-  handle: [['stal','Stång, rostfri'],['svart','Stång, svart'],['massing','Knopp, mässing'],['greppl','Grepplist'],['inget','Inga (tryck)']],
+    ['vit','Vit','#EEEDE8'],['kritvit','Kritvit','#F8F7F3'],['ljusgra','Ljusgrå','#C9C7C1'],['salvia','Salviagrön','#9DAA94'],
+    ['morkgron','Mörkgrön','#3E5246'],['marin','Marinblå','#2F3E52'],['antracit','Antracit','#3A3B3D'],['ek','Ek','wood:oak'],['valnot','Valnöt','wood:walnut'],['svart','Svart','#1E1E1F'],['egen','Egen färg…','custom']],
+  frontstyle: [['slat','Släta'],['shaker','Shaker'],['shakersmal','Shaker, smal ram'],['spegel','Spegeldörr'],['spar','Spårade (lameller)']],
+  finish: [['matt','Matt'],['halvmatt','Halvmatt'],['blank','Blank']],
+  handle: [['stal','Stång, rostfri'],['svart','Stång, svart'],['knopp_stal','Rund knopp, rostfri'],['massing','Rund knopp, mässing'],['knopp_svart','Rund knopp, svart'],['greppl','Grepplist'],['inget','Inga (tryck)']],
   worktop: [['kvarts','Vit kvarts','#EDEBE6'],['marmor','Marmor','marble'],['betong','Grå betong','concrete'],['ek','Ek','wood:oak'],['granit','Svart granit','#1D1D1E'],['stal','Rostfritt','steel']],
   floor: [['ek','Ekparkett','floor:oak'],['fiskben','Fiskbensparkett, ek','floor:herring'],['fiskbenljus','Fiskbensparkett, ljus ek','floor:herring-light'],['klinker','Grå klinker','tile:#9C9C97:#8A8A85:60'],['schack','Schackrutigt','checker'],['terrazzo','Terrazzo','terrazzo']],
   splash: [['kakel','Vitt kakel','tile:#F4F3EF:#CFCCC4:10'],['gront','Grönt kakel','tile:#6F8C77:#C9CFC6:10'],['bank','Samma som bänken','worktop'],['ingen','Ingen (vägg)','wall']],
   wall: [['vit','Vit','#F1EFEA'],['varm','Varmvit','#EDE6DA'],['gron','Ljusgrön','#D7DED2'],['gra','Ljusgrå','#D9D8D4']],
 };
-export const DEFAULT_STYLE = {front:'vit', handle:'stal', worktop:'kvarts', floor:'ek', splash:'kakel', wall:'vit'};
+export const DEFAULT_STYLE = {front:'vit', frontstyle:'slat', finish:'matt', frontColor:'#D9CFA6', handle:'stal', worktop:'kvarts', floor:'ek', splash:'kakel', wall:'vit'};
 
 // ---------- Katalog ----------
 // kind styr ritning/3D, snap: wall | free | inset, need = fri yta framför (cm), tags för kontroller
@@ -61,6 +63,17 @@ export const CATALOG = [
   {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'table', widths:[80,90,100,110,120], custom:true, w:110, d:110, depths:[80,90,100,110,120], z0:0, h:75, r:999, snap:'free', tags:['table'], info:'Dra i kanterna för att göra det ovalt, och i prickarna för att ändra rundningen.'},
   {cat:'Öar och bord', key:'chair', name:'Stol', kind:'chair', widths:[45], w:45, d:45, z0:0, h:85, snap:'free', tags:['chair']},
   {cat:'Öar och bord', key:'barstool', name:'Barstol', kind:'stool', widths:[40], w:40, d:40, z0:0, h:75, snap:'free', tags:['chair']},
+  {cat:'Växter', key:'plant_pelargon', name:'Pelargon', kind:'plant', model:'pelargon', fixed:true, w:30, d:30, pot:14, z0:90, h:35, snap:'free', pot_c:'terrakotta'},
+  {cat:'Växter', key:'plant_orkide', name:'Orkidé', kind:'plant', model:'orkide', fixed:true, w:25, d:20, pot:12, z0:90, h:50, snap:'free', pot_c:'vit'},
+  {cat:'Växter', key:'plant_svarmor', name:'Svärmorstunga', kind:'plant', model:'svarmor', fixed:true, w:22, d:22, pot:14, z0:90, h:55, snap:'free', pot_c:'vit'},
+  {cat:'Växter', key:'plant_basilika', name:'Basilika', kind:'plant', model:'basilika', fixed:true, w:20, d:20, pot:12, z0:90, h:25, snap:'free', pot_c:'terrakotta'},
+  {cat:'Växter', key:'plant_pilea', name:'Elefantöra (Pilea)', kind:'plant', model:'pilea', fixed:true, w:28, d:28, pot:12, z0:90, h:28, snap:'free', pot_c:'vit'},
+  {cat:'Växter', key:'plant_kaktus', name:'Kaktus', kind:'plant', model:'kaktus', fixed:true, w:12, d:12, pot:10, z0:90, h:30, snap:'free', pot_c:'terrakotta'},
+  {cat:'Växter', key:'plant_aloe', name:'Aloe vera', kind:'plant', model:'aloe', fixed:true, w:26, d:26, pot:13, z0:90, h:32, snap:'free', pot_c:'terrakotta'},
+  {cat:'Växter', key:'plant_gullranka', name:'Gullranka (hängande)', kind:'plant', model:'gullranka', fixed:true, w:40, d:30, pot:14, z0:90, h:22, snap:'free', pot_c:'vit'},
+  {cat:'Växter', key:'plant_monstera', name:'Monstera', kind:'plant', model:'monstera', fixed:true, w:70, d:70, pot:26, z0:0, h:90, snap:'free', pot_c:'vit'},
+  {cat:'Växter', key:'plant_fikus', name:'Fiolfikus', kind:'plant', model:'fikus', fixed:true, w:55, d:55, pot:28, z0:0, h:150, snap:'free', pot_c:'terrakotta'},
+  {cat:'Växter', key:'plant_oliv', name:'Olivträd', kind:'plant', model:'oliv', fixed:true, w:60, d:60, pot:30, z0:0, h:130, snap:'free', pot_c:'terrakotta'},
   {cat:'Apparater på bänken', key:'moccamaster', name:'Moccamaster KBG Select', short:'Mocca', kind:'appliance', model:'moccamaster', fixed:true, w:17, d:32, z0:90, h:36, snap:'free', acolor:'black', info:'Kaffebryggare, 17 × 32 cm, 36 cm hög.'},
   {cat:'Apparater på bänken', key:'rocket_appartamento', name:'Rocket Appartamento', short:'Rocket', kind:'appliance', model:'e61', fixed:true, w:27, d:43, z0:90, h:36, snap:'free', info:'Espressomaskin med E61-grupp, 27 × 43 cm, 36 cm hög.'},
   {cat:'Apparater på bänken', key:'lelit_marax', name:'Lelit Mara X', short:'Lelit', kind:'appliance', model:'lelit', fixed:true, w:22, d:41, z0:90, h:35, snap:'free', info:'Espressomaskin med E61-grupp, 22 × 41 cm, 35 cm hög.'},
