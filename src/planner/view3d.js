@@ -550,13 +550,33 @@ export async function import3D() {
   scene.add(roomG, itemsG, lightG);
   let ceiling = null;
   function planeFromPoly(P, material, y) {
-    // formen ritas med -z som y och vänds upp, så att ytan vetter uppåt
-    const sh = new THREE.Shape(P.map(([x, z]) => new THREE.Vector2(x * M, -z * M)));
+    // formen ritas med -z som y och vänds upp, så att ytan vetter uppåt; P är en ring eller [ytterring, ...hål]
+    const rings = Array.isArray(P[0][0]) ? P : [P];
+    const v2 = R => R.map(([x, z]) => new THREE.Vector2(x * M, -z * M));
+    const sh = new THREE.Shape(v2(rings[0]));
+    for (const h of rings.slice(1)) sh.holes.push(new THREE.Path(v2(h)));
     const geo = new THREE.ShapeGeometry(sh, 4);
     const m = material.map?.userData.meters || 1, uv = geo.attributes.uv, pos = geo.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / m, pos.getY(i) / m);
     const mesh = new THREE.Mesh(geo, material); mesh.rotation.x = -Math.PI / 2; mesh.position.y = y; mesh.receiveShadow = true;
     return mesh;
+  }
+  /** Utanför varje fönster: allt bortom väggens utsida, utom själva huset. Ger polygoner med ev. hål. */
+  function grassAreas(ROOM, [x0, y0, x1, y1]) {
+    const close = P => [...P, P[0]], rect = (a, b, c, d) => [close([[a, b], [c, b], [c, d], [a, d]])];
+    const halves = [];
+    for (const w of ROOM.windows) {
+      if (w.inner === 'w') halves.push(rect(w.x + w.w, y0, x1, y1));
+      else if (w.inner === 'e') halves.push(rect(x0, y0, w.x, y1));
+      else if (w.inner === 'n') halves.push(rect(x0, w.y + w.h, x1, y1));
+      else if (w.inner === 's') halves.push(rect(x0, y0, x1, w.y));
+    }
+    if (!halves.length) return [];
+    try {
+      const house = houseOutline(ROOM).map(P => [close(P)]);
+      const outside = polygonClipping.union(...halves);
+      return house.length ? polygonClipping.difference(outside, ...house) : outside;
+    } catch { return []; }
   }
   /** Husets yta: köket, golvytorna och väggarna tillsammans, med ytterkanten som gräns (hål i mitten fylls). */
   function houseOutline(ROOM) {
@@ -577,13 +597,14 @@ export async function import3D() {
     const [bx, by, bw, bh] = ROOM.box, pad = 300;
     const fspec = optVal('floor', V.style.floor);
     const fm = surface(fspec, 0.5);
-    // marken runt huset är gräs; golvet läggs bara inom husets ytterväggar
+    // golvet går ut åt alla håll (resten av våningen finns inte med i ritningen), utom utanför
+    // väggar med fönster: där är det kortklippt gräs
+    const fw = (bw + pad * 2) * M, fh = (bh + pad * 2) * M;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), fm);
+    const uv = floor.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * fw / (fm.map?.userData.meters || 1), uv.getY(i) * fh / (fm.map?.userData.meters || 1));
+    floor.rotation.x = -Math.PI / 2; floor.position.set((bx + bw / 2) * M, 0, (by + bh / 2) * M); floor.receiveShadow = true; roomG.add(floor);
     const gm = mat('grassM', () => std('#ffffff', 0.95, 0, {map: grassTex()}));
-    const fw = (bw + pad * 4) * M, fh = (bh + pad * 4) * M;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), gm);
-    const uv = ground.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * fw / 0.8, uv.getY(i) * fh / 0.8);
-    ground.rotation.x = -Math.PI / 2; ground.position.set((bx + bw / 2) * M, -0.004, (by + bh / 2) * M); ground.receiveShadow = true; roomG.add(ground);
-    for (const P of houseOutline(ROOM)) { const f = planeFromPoly(P, fm, 0); f.receiveShadow = true; roomG.add(f); }
+    for (const poly of grassAreas(ROOM, [bx - pad, by - pad, bx + bw + pad, by + bh + pad])) { const f = planeFromPoly(poly, gm, 0.001); f.receiveShadow = true; roomG.add(f); }
     for (const a of ROOM.areas || []) {
       if (a.kind === 'tile') roomG.add(planeFromPoly(a.poly, surface(a.surface || 'tile:#E9E8E4:#BDBBB5:20', 0.3), 0.002));
       if (a.kind === 'stair') roomG.add(planeFromPoly(a.poly, mat('stair', () => std('#6b5a48', 0.7, 0, {side: THREE.DoubleSide})), 0.003));
