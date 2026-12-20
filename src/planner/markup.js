@@ -46,10 +46,12 @@ export const MARKUP = (services) => `
     <section id="stage">
       <svg id="plan" role="img" aria-label="Planritning av köket">
         <defs><pattern id="stairs" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="var(--stair)"/><line x1="0" x2="10" y1="0" y2="0" stroke="var(--line2)" stroke-width=".5"/></pattern></defs>
-        <g id="g-room"></g><g id="g-items"></g><g id="g-sun"></g><g id="g-marks"></g><g id="g-edit"></g><g id="g-handles"></g>
+        <g id="g-room"></g><g id="g-items"></g><g id="g-sun"></g><g id="g-marks"></g><g id="g-edit"></g><g id="g-handles"></g><g id="g-meas"></g>
       </svg>
       <div class="tools">
         <button class="z-tool" id="fit">Visa köket</button>
+        <button class="z-tool only-plan" id="t-measure" title="Mät avstånd i planen (M)">Mät</button>
+        <button class="z-tool only-plan" id="t-mclear" hidden title="Ta bort alla mått i varianten">Rensa mått</button>
         <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label>
         <label class="only-plan"><input type="checkbox" id="t-tri" checked> Arbetstriangel</label>
         <label><input type="checkbox" id="t-sun"> Ljusstudie</label>

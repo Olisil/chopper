@@ -236,3 +236,15 @@ body.pt #pt-go { background: #e5484d; color: #fff; }
 .radii input { width: 100%; }
 .check.inline { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 400; }
 #g-marks, #g-marks * { pointer-events: none; } /* markeringar ska inte ta klicken från objekten */
+
+/* mätverktyget */
+#plan.measuring { cursor: crosshair; }
+#plan.measuring .item { pointer-events: none; }
+.meas line { stroke: #e5484d; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.meas rect { fill: #e5484d; }
+.meas text { fill: #fff; font-weight: 600; font-family: Inter, system-ui, sans-serif; }
+.meas.live { pointer-events: none; }
+#plan.measuring .meas:not(.live) { cursor: pointer; }
+#plan.measuring .meas:not(.live):hover rect { fill: #111; }
+#plan:not(.measuring) .meas { pointer-events: none; }
+#t-measure.on { background: var(--_theme---text); color: var(--_theme---background); }

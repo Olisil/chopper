@@ -174,9 +174,29 @@ export async function import3D() {
     const n = Math.max(1, Math.round(w / 0.6)), cw = w / n;
     for (let i = 0; i < n; i++) door(g, it, -w / 2 + cw * (i + 0.5), y, cw, h, z, i % 2 ? 'r' : 'l', handleAt);
   }
-  function worktop(g, w, d, y = 0.885, depthOver = 0.01) {
-    const spec = optVal('worktop', V.style.worktop);
-    box(g, w, 0.03, d + depthOver, surface(spec, spec.startsWith('#') ? 0.22 : 0.5), 0, y, depthOver / 2);
+  function worktop(g, w, d, y = 0.885, depthOver = 0.01, rr = null) {
+    const spec = optVal('worktop', V.style.worktop), mt = surface(spec, spec.startsWith('#') ? 0.22 : 0.5);
+    if (rr && rr.some(v => v > 0.001)) slab(g, w, d + depthOver, rr, y - 0.015, 0.03, mt, depthOver / 2);
+    else box(g, w, 0.03, d + depthOver, mt, 0, y, depthOver / 2);
+  }
+  // en rektangel med egen radie i varje hörn [bak vänster, bak höger, fram höger, fram vänster], i meter
+  function roundShape(w, d, rr) {
+    const m = Math.min(w, d) / 2, r = rr.map(v => Math.max(0, Math.min(m, v)));
+    const sh = new THREE.Shape(), x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
+    const P = (x, z) => [x, -z]; // formen ritas i xy och vänds upp: y i formen blir -z i rummet
+    sh.moveTo(...P(x0 + r[0], z0));
+    sh.lineTo(...P(x1 - r[1], z0)); if (r[1]) sh.absarc(...P(x1 - r[1], z0 + r[1]), r[1], Math.PI / 2, 0, true);
+    sh.lineTo(...P(x1, z1 - r[2])); if (r[2]) sh.absarc(...P(x1 - r[2], z1 - r[2]), r[2], 0, -Math.PI / 2, true);
+    sh.lineTo(...P(x0 + r[3], z1)); if (r[3]) sh.absarc(...P(x0 + r[3], z1 - r[3]), r[3], -Math.PI / 2, -Math.PI, true);
+    sh.lineTo(...P(x0, z0 + r[0])); if (r[0]) sh.absarc(...P(x0 + r[0], z0 + r[0]), r[0], Math.PI, Math.PI / 2, true);
+    return sh;
+  }
+  // en platta med rundade hörn: underkant y0, tjocklek th
+  function slab(g, w, d, rr, y0, th, mt, z = 0) {
+    const geo = new THREE.ExtrudeGeometry(roundShape(w, d, rr), {depth: th, bevelEnabled: false, curveSegments: 24});
+    geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, mt); m.position.set(0, y0, z); m.castShadow = m.receiveShadow = true; g.add(m);
+    return m;
   }
 
   // ----- objektbyggare (lokalt: x längs bredd, z framåt, y upp) -----
@@ -239,7 +259,7 @@ export async function import3D() {
         for (let i = 0; i < n; i++) box(g, w - 0.01, h / n - 0.004, 0.018, frontMat(it), 0, y0 + (i + 0.5) * h / n, zf + 0.009);
       } else doors(g, it, w, y0 + h / 2, h, zf, 'bottom');
     } else if (k === 'top') {
-      worktop(g, w, d, 0.885, 0);
+      worktop(g, w, d, 0.885, 0, radiiOf(it).map(v => v / 100));
     } else if (k === 'hood') {
       const y0 = Z0(it) * M;
       box(g, w, 0.06, d, M_.steel(), 0, y0 + 0.03, 0);
@@ -261,6 +281,17 @@ export async function import3D() {
       const mz = -d / 2 + 0.04;
       cyl(g, 0.022, 0.06, M_.steel(), 0, 0.93, mz, 0, 0, 20); cyl(g, 0.012, 0.28, M_.steel(), 0, 1.06, mz, 0, 0, 16);
       cyl(g, 0.011, 0.2, M_.steel(), 0, 1.2, mz + 0.1, Math.PI / 2, 0, 16); cyl(g, 0.012, 0.05, M_.steel(), 0, 1.175, mz + 0.2, 0, 0, 16);
+    } else if (k === 'island' && radiiOf(it).some(v => v > 0.5)) {
+      // rundad ö: stomme och sockel följer rundningen, lådfronter på den raka delen av framsidan
+      const rr = radiiOf(it).map(v => v / 100);
+      slab(g, w - 0.08, d - 0.08, rr.map(v => Math.max(0, v - 0.04)), 0, 0.1, M_.plinth());
+      slab(g, w - 0.01, d - 0.01, rr.map(v => Math.max(0, v - 0.005)), 0.1, 0.77, frontMat(it));
+      const x0 = -w / 2 + rr[3], x1 = w / 2 - rr[2], fw = x1 - x0;
+      if (fw > 0.25) {
+        const n = Math.max(1, Math.round(fw / 0.6)), cw = fw / n;
+        for (let i = 0; i < n; i++) { const x = x0 + cw * (i + 0.5); let y = 0.87; for (const hh of [0.2, 0.27, 0.3]) { box(g, cw - 0.003, hh - 0.003, 0.019, frontMat(it), x, y - hh / 2, d / 2 - 0.0045); handle(g, x, y - Math.min(0.06, hh / 3), d / 2 + 0.005, false, Math.min(0.3, cw * 0.45)); y -= hh; } }
+      }
+      worktop(g, w + 0.02, d, 0.885, 0.02, rr.map(v => v + 0.01));
     } else if (k === 'island') {
       box(g, w - 0.08, 0.1, d - 0.08, M_.plinth(), 0, 0.05, 0);
       box(g, w - 0.002, 0.77, d - 0.02, M_.carcass(), 0, 0.485, 0);
@@ -275,17 +306,7 @@ export async function import3D() {
     } else if (k === 'table') {
       // skiva med en egen radie i varje hörn: [bak vänster, bak höger, fram höger, fram vänster]
       const rr = radiiOf(it).map(v => v / 100), m = Math.min(w, d) / 2;
-      const sh = new THREE.Shape(), x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
-      // formen ritas i xy och vänds upp: y i formen blir -z i rummet
-      const P = (x, z) => [x, -z];
-      sh.moveTo(...P(x0 + rr[0], z0));
-      sh.lineTo(...P(x1 - rr[1], z0)); if (rr[1]) sh.absarc(...P(x1 - rr[1], z0 + rr[1]), rr[1], Math.PI / 2, 0, true);
-      sh.lineTo(...P(x1, z1 - rr[2])); if (rr[2]) sh.absarc(...P(x1 - rr[2], z1 - rr[2]), rr[2], 0, -Math.PI / 2, true);
-      sh.lineTo(...P(x0 + rr[3], z1)); if (rr[3]) sh.absarc(...P(x0 + rr[3], z1 - rr[3]), rr[3], -Math.PI / 2, -Math.PI, true);
-      sh.lineTo(...P(x0, z0 + rr[0])); if (rr[0]) sh.absarc(...P(x0 + rr[0], z0 + rr[0]), rr[0], Math.PI, Math.PI / 2, true);
-      const geo = new THREE.ExtrudeGeometry(sh, {depth: 0.03, bevelEnabled: false, curveSegments: 24});
-      geo.rotateX(-Math.PI / 2);
-      const top = new THREE.Mesh(geo, surface('wood:oak', 0.45)); top.position.y = 0.72; top.castShadow = top.receiveShadow = true; g.add(top);
+      slab(g, w, d, rr, 0.72, 0.03, surface('wood:oak', 0.45));
       if (rr.every(v => v > m * 0.8)) { // runt eller ovalt: en pelarfot
         cyl(g, 0.05, 0.7, surface('wood:oak'), 0, 0.37, 0); cyl(g, Math.min(0.25, m * 0.55), 0.02, surface('wood:oak'), 0, 0.01, 0, 0, 0, 40);
       } else {

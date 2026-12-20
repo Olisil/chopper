@@ -18,6 +18,8 @@ export function radiiOf(item) {
   const r = item.r ?? defOf(item).r ?? 0, m = Math.min(W(item), D(item)) / 2;
   return (Array.isArray(r) ? r : [r, r, r, r]).map(v => Math.max(0, Math.min(m, +v || 0)));
 }
+/** Items whose corners can be rounded: tables, islands and free worktops. */
+export const canRound = item => ['table','island','top'].includes(kindOf(item));
 /** Width and depth can be changed by dragging an edge in the plan. */
 export const canResizeW = item => { const d = defOf(item); return !d.fixed && !!(d.custom || d.free); };
 export const canResizeD = item => { const d = defOf(item); return !d.fixed && !!d.depths && !!(d.custom || d.free); };
@@ -254,7 +256,10 @@ export function runChecks(V) {
     const a = items[i], b = items[j], ka = kindOf(a), kb = kindOf(b);
     const pair = [ka, kb].sort().join('+');
     if (['hob','sink'].includes(ka) || ['hob','sink'].includes(kb)) continue;
-    if (/^(chair|stool)\+(roundtable|table|tabletop|island)$|^(roundtable|table|tabletop|island)\+(chair|stool)$|^(island|tabletop)\+(island|tabletop)$|^(door|partition)\+(door|partition)$|^(chair|stool)\+(chair|stool)$/.test(pair)) continue;
+    // stolar och barstolar får stå in under bord, öar och bänkskivor; en fri bänkskiva får ligga på en ö eller bänk
+    const seat = k => ['chair','stool'].includes(k), surface = k => ['roundtable','table','tabletop','top','island','bench'].includes(k);
+    if ((seat(ka) && (surface(kb) || seat(kb))) || (seat(kb) && surface(ka))) continue;
+    if (/^(base|island|tabletop|top)\+(island|tabletop|top)$|^(door|partition)\+(door|partition)$/.test(pair)) continue;
     if (!zOverlap(a, b)) continue;
     if (polyOverlap(footprint(a, 0.6), footprint(b, 0.6)))
       add('err', 'Krock', `${defOf(a).name} och ${defOf(b).name} går in i varandra.`, [a.id, b.id], {type:'hit', ids:[a.id, b.id]});
