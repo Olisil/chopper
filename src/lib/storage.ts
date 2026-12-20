@@ -83,3 +83,27 @@ export async function loadShared(token: string): Promise<{ name: string; doc: Pr
   return api(`shared/${encodeURIComponent(token)}`);
 }
 export const shareUrl = (token: string) => `${location.origin}${BASE}?s=${encodeURIComponent(token)}`;
+
+// ---------- Automatiska säkerhetskopior ----------
+export interface VersionMeta {
+  id: string;
+  name: string;
+  saved: number;
+  reason: "save" | "restore" | "delete";
+  size: number;
+}
+export async function listVersions(id: string): Promise<VersionMeta[]> {
+  return (await api<{ versions: VersionMeta[] }>(`projects/${encodeURIComponent(id)}/versions`)).versions;
+}
+export async function loadVersion(id: string, vid: string): Promise<{ name: string; doc: ProjectDoc; saved: number }> {
+  return api(`projects/${encodeURIComponent(id)}/versions/${encodeURIComponent(vid)}`);
+}
+export async function restoreVersion(id: string, vid: string): Promise<{ updated: number }> {
+  return api(`projects/${encodeURIComponent(id)}/versions/${encodeURIComponent(vid)}/restore`, { method: "POST" });
+}
+export async function listTrash(): Promise<{ id: string; project: string; name: string; saved: number }[]> {
+  return (await api<{ deleted: { id: string; project: string; name: string; saved: number }[] }>("trash")).deleted;
+}
+export async function restoreTrash(vid: string): Promise<{ id: string }> {
+  return api(`trash/${encodeURIComponent(vid)}/restore`, { method: "POST" });
+}

@@ -60,6 +60,39 @@ describe("projects API", () => {
   });
 });
 
+describe("automatic backups", () => {
+  it("keeps the state before each change, restores it, and brings back a deleted kitchen", async () => {
+    let t = 1000;
+    const d2 = { ...deps, now: () => (t += 1000) };
+    const c2 = async (method: string, path: string, user: string, body?: unknown) => {
+      const res = (await handleApi(new Request(`https://www.nassau.se/chopper/api/${path}`, { method, headers: { "x-user": user }, body: body ? JSON.stringify(body) : undefined }), d2))!;
+      return { status: res.status, body: await res.json() };
+    };
+    const docA = { ...doc, variants: [{ id: "v1", items: [{ key: "a" }] }] };
+    const docB = { ...doc, variants: [{ id: "v1", items: [{ key: "b" }] }] };
+    const id = (await c2("POST", "projects", "eva", { name: "K", doc: docA })).body.id as string;
+    await c2("PUT", `projects/${id}`, "eva", { name: "K", doc: docA }); // samma innehåll: ingen backup
+    expect((await c2("GET", `projects/${id}/versions`, "eva")).body.versions).toHaveLength(0);
+    await c2("PUT", `projects/${id}`, "eva", { name: "K", doc: docB });
+    const vs = (await c2("GET", `projects/${id}/versions`, "eva")).body.versions;
+    expect(vs).toHaveLength(1);
+    expect((await c2("GET", `projects/${id}/versions`, "bo")).status).toBe(404);
+    expect((await c2("GET", `projects/${id}/versions/${vs[0].id}`, "eva")).body.doc.variants[0].items[0].key).toBe("a");
+    expect((await c2("POST", `projects/${id}/versions/${vs[0].id}/restore`, "eva")).status).toBe(200);
+    expect((await c2("GET", `projects/${id}`, "eva")).body.doc.variants[0].items[0].key).toBe("a");
+    expect((await c2("GET", `projects/${id}/versions`, "eva")).body.versions.map((v: { reason: string }) => v.reason)).toEqual(["restore", "save"]);
+    await c2("DELETE", `projects/${id}`, "eva");
+    const trash = (await c2("GET", "trash", "eva")).body.deleted;
+    expect(trash).toHaveLength(1);
+    expect((await c2("GET", "trash", "bo")).body.deleted).toHaveLength(0);
+    expect((await c2("POST", `trash/${trash[0].id}/restore`, "bo")).status).toBe(404);
+    const back = await c2("POST", `trash/${trash[0].id}/restore`, "eva");
+    expect(back.body.id).toBe(id);
+    expect((await c2("GET", `projects/${id}`, "eva")).body.doc.variants[0].items[0].key).toBe("a");
+    expect((await c2("GET", "trash", "eva")).body.deleted).toHaveLength(0);
+  });
+});
+
 describe("Clerk token check", () => {
   const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   async function setup() {

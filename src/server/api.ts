@@ -10,6 +10,14 @@
  *   POST   api/projects/:id/share     -> { token }  (the same token again if already shared)
  *   DELETE api/projects/:id/share     the link stops working
  *   GET    api/shared/:token          { name, doc, updated }  (anyone with access to Chopper and the link)
+ *   GET    api/projects/:id/versions                 automatic backups, newest first
+ *   GET    api/projects/:id/versions/:vid            { name, doc, saved }
+ *   POST   api/projects/:id/versions/:vid/restore    the kitchen goes back to the backup -> { updated }
+ *   GET    api/trash                                  deleted kitchens that can be brought back
+ *   POST   api/trash/:vid/restore                     -> { id }
+ *
+ * Backups are made automatically: the state before each save that changes the kitchen, before a
+ * restore, and when a kitchen is deleted. The newest KEEP_VERSIONS of each kitchen are kept.
  *
  * Everything but health needs `Authorization: Bearer <Clerk session token>` from someone with access to
  * Chopper (Probe decides who has it). Rows are only ever read or changed for their owner. Writes need a bearer token, which a cross-site form
@@ -19,6 +27,7 @@ import type { Store } from "./store";
 
 export const MAX_DOC = 1_000_000; // bytes of JSON per kitchen
 export const MAX_PROJECTS = 200; // per user
+export const KEEP_VERSIONS = 60; // automatic backups per kitchen
 
 const H = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const send = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: H });
@@ -78,6 +87,28 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
     return send(200, { name: r.name, doc: JSON.parse(r.doc), updated: r.updated });
   }
 
+  const backup = async (r: { id: string; name: string; doc: string; updated: number }, reason: "save" | "restore" | "delete") => {
+    await store.addVersion({ id: rid(16), project: r.id, owner: user, name: r.name, doc: r.doc, saved: reason === "delete" ? now() : r.updated, reason });
+    await store.prune(r.id, user, KEEP_VERSIONS);
+  };
+
+  if (parts[0] === "trash") {
+    if (parts.length === 1 && method === "GET") {
+      const list = await store.trash(user);
+      return send(200, { deleted: list.map((v) => ({ id: v.id, project: v.project, name: v.name, saved: v.saved })) });
+    }
+    if (parts.length === 3 && parts[2] === "restore" && method === "POST") {
+      const v = await store.version(parts[1]);
+      if (!v || v.owner !== user || v.reason !== "delete") return fail(404, "Det borttagna köket finns inte");
+      if ((await store.count(user)) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök per konto`);
+      const t = now();
+      const id = (await store.get(v.project)) ? rid(14) : v.project;
+      await store.insert({ id, owner: user, name: v.name, doc: v.doc, share: null, created: t, updated: t });
+      return send(200, { id });
+    }
+    return fail(404, "Okänd adress");
+  }
+
   if (parts[0] !== "projects") return fail(404, "Okänd adress");
 
   if (parts.length === 1) {
@@ -106,14 +137,33 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
       const b = await readBody(request);
       if (typeof b === "string") return fail(400, b);
       const t = now();
+      if (row.doc !== b.doc) await backup(row, "save");
       await store.update(row.id, user, { name: b.name, doc: b.doc, updated: t });
       return send(200, { updated: t });
     }
     if (method === "DELETE") {
+      await backup(row, "delete");
       await store.remove(row.id, user);
       return send(200, { ok: true });
     }
     return fail(405, "Metoden stöds inte");
+  }
+
+  if (parts[2] === "versions") {
+    if (parts.length === 3 && method === "GET") {
+      const list = await store.versions(row.id, user);
+      return send(200, { versions: list.map((v) => ({ id: v.id, name: v.name, saved: v.saved, reason: v.reason, size: v.size })) });
+    }
+    const v = parts[3] ? await store.version(parts[3]) : null;
+    if (!v || v.owner !== user || v.project !== row.id) return fail(404, "Versionen finns inte");
+    if (parts.length === 4 && method === "GET") return send(200, { id: v.id, name: v.name, doc: JSON.parse(v.doc), saved: v.saved });
+    if (parts.length === 5 && parts[4] === "restore" && method === "POST") {
+      await backup(row, "restore");
+      const t = now();
+      await store.update(row.id, user, { name: v.name, doc: v.doc, updated: t });
+      return send(200, { updated: t });
+    }
+    return fail(404, "Okänd adress");
   }
 
   if (parts.length === 3 && parts[2] === "share") {

@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib as RectLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { STYLE_OPTIONS } from './catalog.js';
+import polygonClipping from 'polygon-clipping';
 import { R, pointInPoly } from './room.js';
 import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
 import { V, $, toast, selectItem, sunState, selId, selList, edit3D } from './app.js';
@@ -95,6 +96,15 @@ export async function import3D() {
       }
     }, 0.84);
   }
+  // kortklippt gräs utanför huset (förenklat): grön botten med små strån i olika toner
+  const grassTex = () => canvasTex('grass', 512, (g, s) => {
+    rnd = 61; g.fillStyle = '#5f8a3c'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 9000; i++) {
+      const x = rand() * s, y = rand() * s, l = 2 + rand() * 5, tone = rand();
+      g.strokeStyle = tone < 0.4 ? 'rgba(58,94,34,.55)' : tone < 0.8 ? 'rgba(120,160,72,.45)' : 'rgba(160,190,100,.35)';
+      g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rand() - 0.5) * 2, y - l); g.stroke();
+    }
+  }, 0.8);
   function tileTex(c1, c2, cm) {
     const n = Math.max(1, Math.round(60 / cm));
     return canvasTex('tile' + c1 + c2 + cm, 512, (g, s) => {
@@ -540,12 +550,21 @@ export async function import3D() {
   scene.add(roomG, itemsG, lightG);
   let ceiling = null;
   function planeFromPoly(P, material, y) {
-    const sh = new THREE.Shape(P.map(([x, z]) => new THREE.Vector2(x * M, z * M)));
-    const geo = new THREE.ShapeGeometry(sh);
+    // formen ritas med -z som y och vänds upp, så att ytan vetter uppåt
+    const sh = new THREE.Shape(P.map(([x, z]) => new THREE.Vector2(x * M, -z * M)));
+    const geo = new THREE.ShapeGeometry(sh, 4);
     const m = material.map?.userData.meters || 1, uv = geo.attributes.uv, pos = geo.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / m, pos.getY(i) / m);
-    const mesh = new THREE.Mesh(geo, material); mesh.rotation.x = Math.PI / 2; mesh.position.y = y; mesh.receiveShadow = true;
+    const mesh = new THREE.Mesh(geo, material); mesh.rotation.x = -Math.PI / 2; mesh.position.y = y; mesh.receiveShadow = true;
     return mesh;
+  }
+  /** Husets yta: köket, golvytorna och väggarna tillsammans, med ytterkanten som gräns (hål i mitten fylls). */
+  function houseOutline(ROOM) {
+    const close = P => [...P, P[0]];
+    const parts = [ROOM.kitchen, ...(ROOM.areas || []).filter(a => a.kind === 'floor' || a.kind === 'tile' || a.kind === 'stair').map(a => a.poly), ...ROOM.walls].filter(P => P && P.length >= 3);
+    try {
+      return polygonClipping.union(...parts.map(P => [close(P)])).map(poly => poly[0].slice(0, -1));
+    } catch { return [ROOM.kitchen]; }
   }
   function buildRoom() {
     roomG.clear();
@@ -558,10 +577,13 @@ export async function import3D() {
     const [bx, by, bw, bh] = ROOM.box, pad = 300;
     const fspec = optVal('floor', V.style.floor);
     const fm = surface(fspec, 0.5);
-    const fw = (bw + pad * 2) * M, fh = (bh + pad * 2) * M;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), fm);
-    const uv = floor.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * fw / (fm.map?.userData.meters || 1), uv.getY(i) * fh / (fm.map?.userData.meters || 1));
-    floor.rotation.x = -Math.PI / 2; floor.position.set((bx + bw / 2) * M, 0, (by + bh / 2) * M); floor.receiveShadow = true; roomG.add(floor);
+    // marken runt huset är gräs; golvet läggs bara inom husets ytterväggar
+    const gm = mat('grassM', () => std('#ffffff', 0.95, 0, {map: grassTex()}));
+    const fw = (bw + pad * 4) * M, fh = (bh + pad * 4) * M;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), gm);
+    const uv = ground.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * fw / 0.8, uv.getY(i) * fh / 0.8);
+    ground.rotation.x = -Math.PI / 2; ground.position.set((bx + bw / 2) * M, -0.004, (by + bh / 2) * M); ground.receiveShadow = true; roomG.add(ground);
+    for (const P of houseOutline(ROOM)) { const f = planeFromPoly(P, fm, 0); f.receiveShadow = true; roomG.add(f); }
     for (const a of ROOM.areas || []) {
       if (a.kind === 'tile') roomG.add(planeFromPoly(a.poly, surface(a.surface || 'tile:#E9E8E4:#BDBBB5:20', 0.3), 0.002));
       if (a.kind === 'stair') roomG.add(planeFromPoly(a.poly, mat('stair', () => std('#6b5a48', 0.7, 0, {side: THREE.DoubleSide})), 0.003));

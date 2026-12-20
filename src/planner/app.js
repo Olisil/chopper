@@ -1207,7 +1207,55 @@ async function projectsDialog() {
   m.querySelector('.mbody').addEventListener('click', async e => {
     const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
     if (o) { m.close(); confirmLeave(() => openSaved(o.dataset.open)); }
-    if (d) { m.close(); openModal('Ta bort köket?', '<p>Köket och alla dess varianter tas bort. Det går inte att ångra.</p>', [['Avbryt', null], ['Ta bort', async () => { try { await store.deleteProject(d.dataset.del); if (P.id === d.dataset.del) { P.id = null; P.dirty = true; renderTop(); } toast('Borttaget'); } catch (err) { toast('Kunde inte ta bort: ' + err.message); } projectsDialog(); }]]); }
+    if (d) { m.close(); openModal('Ta bort köket?', '<p>Köket och alla dess varianter tas bort. Det går att hämta tillbaka under <b>Borttagna kök</b> i kökmenyn.</p>', [['Avbryt', null], ['Ta bort', async () => { try { await store.deleteProject(d.dataset.del); if (P.id === d.dataset.del) { P.id = null; P.dirty = true; renderTop(); } toast('Borttaget'); } catch (err) { toast('Kunde inte ta bort: ' + err.message); } projectsDialog(); }]]); }
+  });
+}
+// ---------- Säkerhetskopior ----------
+// Servern sparar automatiskt hur köket såg ut före varje sparning som ändrar det, före en återställning
+// och när det tas bort. Här går de att öppna som kopia, återställa, eller hämta tillbaka.
+const fmtTime = t => new Date(t).toLocaleString('sv-SE', {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+async function versionsDialog() {
+  if (!P.id) return toast('Spara köket först. Sedan sparas tidigare versioner automatiskt.');
+  const id = P.id;
+  openModal('Tidigare versioner', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
+  let list;
+  try { list = await store.listVersions(id); } catch (e) { list = null; var err = e.message; }
+  const m = $('modal'); if (!m.open) return;
+  const why = {save: 'före en sparning', restore: 'före en återställning', delete: 'när köket togs bort'};
+  const row = v => `<li><div class="grow"><b>${esc(fmtTime(v.saved))}</b><small>${esc(v.name)} · ${why[v.reason] || ''} · ${Math.max(1, Math.round(v.size / 1024))} kB</small></div><button type="button" class="z-tool" data-copy="${esc(v.id)}">Öppna som kopia</button><button type="button" class="z-tool" data-restore="${esc(v.id)}">Återställ</button></li>`;
+  m.querySelector('.mbody').innerHTML = `<p class="hint">Varje gång du sparar en ändring sparas hur köket såg ut innan, automatiskt. De ${60} senaste versionerna finns kvar.</p>` + (list === null ? `<p class="info">Versionerna kunde inte hämtas (${esc(err)}).</p>`
+    : list.length ? `<ul class="plist">${list.map(row).join('')}</ul>` : '<p class="hint">Inga tidigare versioner än. De kommer när du sparar ändringar i köket.</p>');
+  m.querySelector('.mbody').addEventListener('click', async e => {
+    const c = e.target.closest('[data-copy]'), r = e.target.closest('[data-restore]');
+    if (c) {
+      m.close();
+      confirmLeave(async () => {
+        try {
+          const v = await store.loadVersion(id, c.dataset.copy);
+          openProject({id: null, where: null, name: `${v.name} (version ${fmtTime(v.saved)})`, ...fromDoc(v.doc)}); P.dirty = true; renderTop(); setMode('2d'); saveDraft();
+          toast('Versionen är öppnad som ett nytt kök. Spara den om du vill behålla den.');
+        } catch (err) { toast('Kunde inte öppna versionen: ' + err.message); }
+      });
+    }
+    if (r) {
+      m.close();
+      openModal('Återställ versionen?', `<p>Köket går tillbaka till hur det såg ut då. Det du har sparat nu blir en egen version i listan, så det går att ångra.${P.dirty && P.id === id ? ' Ändringar du inte har sparat försvinner.' : ''}</p>`, [['Avbryt', null], ['Återställ', async () => {
+        try { await store.restoreVersion(id, r.dataset.restore); await openSaved(id); toast('Köket är återställt'); } catch (err) { toast('Kunde inte återställa: ' + err.message); }
+      }]]);
+    }
+  });
+}
+async function trashDialog() {
+  openModal('Borttagna kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
+  let list;
+  try { list = await store.listTrash(); } catch (e) { list = null; var err = e.message; }
+  const m = $('modal'); if (!m.open) return;
+  m.querySelector('.mbody').innerHTML = '<p class="hint">Kök du har tagit bort finns kvar här och går att hämta tillbaka.</p>' + (list === null ? `<p class="info">Listan kunde inte hämtas (${esc(err)}).</p>`
+    : list.length ? `<ul class="plist">${list.map(v => `<li><div class="grow"><b>${esc(v.name)}</b><small>Borttaget ${esc(fmtTime(v.saved))}</small></div><button type="button" class="z-tool" data-back="${esc(v.id)}">Hämta tillbaka</button></li>`).join('')}</ul>` : '<p class="hint">Inga borttagna kök.</p>');
+  m.querySelector('.mbody').addEventListener('click', async e => {
+    const b = e.target.closest('[data-back]'); if (!b) return;
+    try { const r = await store.restoreTrash(b.dataset.back); m.close(); toast('Köket är tillbaka'); confirmLeave(() => openSaved(r.id)); }
+    catch (err) { toast('Kunde inte hämta tillbaka: ' + err.message); }
   });
 }
 async function openSaved(id) {
@@ -1221,7 +1269,7 @@ async function renderProjMenu() {
   const menu = $('proj-menu');
   const head = `<div class="z-menu-label">Kök</div><div id="pm-list"><a class="muted">Hämtar…</a></div><div class="z-menu-sep"></div>
     <a href="#" data-act="all">Alla kök…</a><a href="#" data-act="new">+ Nytt kök</a><div class="z-menu-sep"></div>
-    <a href="#" data-act="rename">Byt namn på köket…</a><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
+    <a href="#" data-act="rename">Byt namn på köket…</a>${P.id ? '<a href="#" data-act="versions">Tidigare versioner…</a>' : ''}<a href="#" data-act="trash">Borttagna kök…</a><div class="z-menu-sep"></div><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
   menu.innerHTML = head;
   try {
     const list = (await store.listProjects()).slice(0, 8);
@@ -1330,7 +1378,7 @@ export async function start(root, ctx) {
     const a = e.target.closest('a'); if (!a) return;
     e.preventDefault(); $('proj-scope').open = false;
     if (a.dataset.open) { if (a.dataset.open !== P.id) confirmLeave(() => openSaved(a.dataset.open)); return; }
-    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile})[a.dataset.act]?.();
+    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog})[a.dataset.act]?.();
   });
   $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc}));
   $('save').addEventListener('click', () => save());
