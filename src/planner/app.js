@@ -100,6 +100,7 @@ function sidesOf(it) {
 }
 function renderHandles() {
   const g = $('g-handles'); if (!g) return;
+  if (!V || !svg) { g.innerHTML = ''; return; }
   const it = mode === '2d' ? getItem(sel) : null;
   if (!it || (drag && drag.type === 'item' && drag.moved)) { g.innerHTML = ''; return; }
   const k = pxCm(), w = W(it), d = D(it), rot = it.rot || 0;
@@ -514,7 +515,7 @@ function lightOpenings() {
   const side = {w: [-1, 0], e: [1, 0], n: [0, -1], s: [0, 1]};
   for (const w of r.windows) {
     const iv = side[w.inner]; if (!iv) continue;
-    out.push({id: w.id, name: w.name, kind: 'window', rect: w, iv, sill: V.sills[w.id] ?? w.sill, head: w.head, kitchen: !w.other});
+    out.push({id: w.id, name: w.name, kind: 'window', rect: w, iv, sill: V?.sills?.[w.id] ?? w.sill, head: w.head, kitchen: !w.other});
   }
   for (const o of r.openings) {
     if (o.closed) continue; // en stängd dörr släpper inte in något ljus
@@ -548,6 +549,10 @@ function renderSunPanel() {
     <details class="sun-src"><summary>Ljus kommer in genom</summary>${lightOpenings().map(o => `<label class="check"><input type="checkbox" data-light="${esc(o.id)}"${off.has(o.id) ? '' : ' checked'}> ${esc(o.name)}${o.kind === 'opening' ? ' <small class="muted">(öppning, som fönster)</small>' : ''}</label>`).join('')}</details>`;
 }
 function renderSun() {
+  // ljusstudien får aldrig stoppa resten av appen
+  try { drawSun(); } catch (e) { console.error(e); const g = $('g-sun'); if (g) g.innerHTML = ''; }
+}
+function drawSun() {
   const g = $('g-sun'); if (!g) return;
   $('sunbar').hidden = !ui.sun.on || mode === 'room';
   if (!ui.sun.on || mode === 'room') { g.innerHTML = ''; return; }
@@ -1187,7 +1192,7 @@ export async function start(root, ctx) {
     try {
       const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
       if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; startMode = d.mode || '2d'; renderTop(); }
-    } catch (e) {}
+    } catch (e) { console.error('Utkastet gick inte att öppna', e); P = null; V = null; }
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
   setMode(startMode);
