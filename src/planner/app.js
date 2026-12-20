@@ -1299,7 +1299,7 @@ async function renderProjMenu() {
   const menu = $('proj-menu');
   const head = `<div class="z-menu-label">Kök</div><div id="pm-list"><a class="muted">Hämtar…</a></div><div class="z-menu-sep"></div>
     <a href="#" data-act="all">Alla kök…</a><a href="#" data-act="new">+ Nytt kök</a><div class="z-menu-sep"></div>
-    <a href="#" data-act="rename">Byt namn på köket…</a>${P.id ? '<a href="#" data-act="versions">Tidigare versioner…</a>' : ''}<a href="#" data-act="trash">Borttagna kök…</a><div class="z-menu-sep"></div><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
+    <a href="#" data-act="share" class="only-narrow">Dela…</a><a href="#" data-act="rename">Byt namn på köket…</a>${P.id ? '<a href="#" data-act="versions">Tidigare versioner…</a>' : ''}<a href="#" data-act="trash">Borttagna kök…</a><div class="z-menu-sep"></div><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
   menu.innerHTML = head;
   try {
     const list = (await store.listProjects()).slice(0, 8);
@@ -1409,7 +1409,7 @@ export async function start(root, ctx) {
     const a = e.target.closest('a'); if (!a) return;
     e.preventDefault(); $('proj-scope').open = false;
     if (a.dataset.open) { if (a.dataset.open !== P.id) confirmLeave(() => openSaved(a.dataset.open)); return; }
-    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog})[a.dataset.act]?.();
+    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog, share: shareDialog})[a.dataset.act]?.();
   });
   $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc}));
   $('save').addEventListener('click', () => save());

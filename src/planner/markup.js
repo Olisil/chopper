@@ -1,27 +1,27 @@
 // The planner: a Probe-style header (service switcher, kitchen menu, modes, save, people, account),
 // a toolbar for variants and undo, and the catalogue, drawing and properties below.
-import { waffle, chopperLogo, themeButton, ICONS } from './shell.js';
+import { waffle, chopperLogo, chopperMark, themeButton, ICONS } from './shell.js';
 
 export const MARKUP = (services) => `
 <div id="ch" class="ch" data-mode="2d">
   <header class="z-app-header ch-header">
     ${waffle(services)}
-    <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperLogo(30)}<span class="ch-tag">by Nassau</span></a>
+    <a class="z-logo ch-logo" href="./" aria-label="Chopper">${chopperLogo(30)}<span class="ch-logo-mark">${chopperMark(true)}</span><span class="ch-tag">by Nassau</span></a>
     <div class="z-divider" aria-hidden="true"></div>
     <details class="z-scope project" id="proj-scope">
       <summary><span class="ch-proj-ico" aria-hidden="true">${ICONS.plan}</span><span id="proj-name"></span></summary>
       <div class="z-scope-menu" role="menu" id="proj-menu"></div>
     </details>
     <nav class="z-tabs" aria-label="Läge">
-      <button class="z-tab" data-view="room" aria-pressed="false">${ICONS.room}<span class="z-tab-label">Rum</span></button>
-      <button class="z-tab" data-view="2d" aria-pressed="true">${ICONS.plan}<span class="z-tab-label">Plan</span></button>
-      <button class="z-tab" data-view="3d" aria-pressed="false">${ICONS['3d']}<span class="z-tab-label">3D och rendering</span></button>
+      <button class="z-tab" data-view="room" aria-pressed="false" title="Rum">${ICONS.room}<span class="z-tab-label">Rum</span></button>
+      <button class="z-tab" data-view="2d" aria-pressed="true" title="Plan">${ICONS.plan}<span class="z-tab-label">Plan</span></button>
+      <button class="z-tab" data-view="3d" aria-pressed="false" title="3D och rendering">${ICONS['3d']}<span class="z-tab-label">3D och rendering</span></button>
     </nav>
     <div class="z-spacer"></div>
     <span id="save-state" class="save-state"></span>
     <button class="z-btn z-btn-secondary z-btn-sm" id="share">Dela</button>
     <button class="z-btn z-btn-primary z-btn-sm" id="save" title="Spara (Ctrl+S)">Spara</button>
-    ${services.services.chopper === 'admin' ? `<button class="z-chip z-admin-link" id="people" title="Vem som har tillgång till Chopper">${ICONS.people}Personer</button>` : ''}
+    ${services.services.chopper === 'admin' ? `<button class="z-chip z-admin-link" id="people" title="Vem som har tillgång till Chopper">${ICONS.people}<span class="z-chip-label">Personer</span></button>` : ''}
     ${themeButton()}
     <div id="user-btn" class="ch-user"></div>
   </header>

@@ -142,8 +142,32 @@ select { width: auto; padding-right: 26px; }
   .ch-tag, .z-tab-label { display: none; }
   .z-tab[aria-current='page'] .z-tab-label { display: inline; }
 }
+.ch-logo-mark { display: none; }
+.ch-logo-mark svg { display: block; height: 28px; width: 28px; }
+/* mobil: bara symbolen i loggan, lägena som ikoner, kortare knappar */
 @media (max-width: 767px) {
-  .z-app-header { gap: 8px; padding: 0 8px; }
-  .ch-logo-svg { height: 24px; width: auto; }
+  .z-app-header { gap: 6px; padding: 0 8px; }
+  .ch-logo .ch-logo-svg, .ch-tag, .ch-header > .z-divider { display: none; }
+  .ch-logo-mark { display: block; }
+  .z-tabs { gap: 2px; background: var(--_theme---surface-raised); border-radius: 10px; padding: 2px; }
+  .z-tab { padding: 6px 8px; }
+  .z-tab .z-tab-label, .z-tab[aria-current='page'] .z-tab-label { display: none; }
+  .z-tabs, .z-tab, .ch-logo, .z-waffle, .ch-header .z-btn, .ch-header .z-chip, .ch-header .z-toggle, .ch-user { flex-shrink: 0; }
+  .ch-header .z-scope.project { min-width: 0; flex-shrink: 1; }
+  .z-tab[aria-current='page'], .z-tab[aria-pressed='true'] { background: var(--_theme---surface); box-shadow: 0 1px 2px #0002; color: var(--_theme---text); }
+  .z-tab svg { width: 18px; height: 18px; }
+  #proj-name { display: inline-block; max-width: 26vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .ch-proj-ico { display: none; }
+  .z-chip-label { display: none; }
   .save-state { display: none; }
+  .ch-header .z-btn-sm { padding-left: 10px; padding-right: 10px; }
+}
+.only-narrow { display: none !important; }
+@media (max-width: 480px) {
+  .ch-header [data-theme-toggle] { display: none; } /* temat följer då systemets */
+  .ch-header #share { display: none; } /* Dela finns då i kökmenyn */
+  .only-narrow { display: flex !important; }
+  .ch-header .z-scope.project { min-width: 74px; }
+  #proj-name { max-width: 20vw; }
+  .ch-header .z-btn-sm { padding-left: 8px; padding-right: 8px; }
 }
