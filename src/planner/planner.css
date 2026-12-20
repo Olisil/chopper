@@ -261,3 +261,9 @@ body.pt .v3hint { display: none; }
 .c-pot { fill: #c47a52; stroke: #2b2b2b; stroke-width: .5; }
 .z-input.hex { width: 90px; font-family: ui-monospace, monospace; }
 input[type=color] { width: 40px; height: 30px; padding: 0; border: 1px solid var(--_theme---border); border-radius: 6px; background: none; }
+/* vilket grafikkort som renderar */
+.gpu { font-size: 12px; color: var(--_theme---text-muted, #6b6b6b); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.gpu::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #2e9d5a; margin-right: 6px; vertical-align: 1px; }
+.gpu.warn::before { background: #d99a1e; }
+.gpu.bad::before { background: #d64545; }
+.gpu:empty { display: none; }

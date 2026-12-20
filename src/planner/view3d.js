@@ -892,6 +892,40 @@ export async function import3D() {
     const key = JSON.stringify(R.room.kitchen) + R.room.openings.length + R.room.windows.length;
     if (key !== roomKey) { roomKey = key; makeViews(); goView(curView); }
   }
+  // ----- vilket grafikkort som ritar -----
+  // WebGL berättar vilken GPU webbläsaren använder. Visas vid Rendera-knappen, med en varning om det
+  // är ett inbyggt grafikkort eller ingen GPU alls (programvarurendering).
+  function gpuInfo() {
+    let raw = '';
+    try {
+      const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+      raw = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    } catch { /* okänt */ }
+    // Chrome och Edge: "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    let name = raw;
+    const inner = /^ANGLE \((.*)\)$/.exec(raw);
+    if (inner) {
+      const parts = inner[1].split(/,\s*/);
+      name = (parts[1] || parts[0]).replace(/^ANGLE \w+ Renderer:\s*/i, '').replace(/\s*\(0x[0-9a-f]+\).*$/i, '').replace(/\s+(Direct3D|OpenGL|Vulkan).*$/i, '').replace(/\/PCIe.*$/i, '');
+    }
+    name = name.replace(/\s+/g, ' ').trim();
+    const software = /swiftshader|llvmpipe|software|basic render|softpipe/i.test(raw);
+    const integrated = !software && /intel/i.test(raw) && !/\barc\b/i.test(raw) || /radeon\(tm\) graphics|radeon graphics|vega \d+ graphics/i.test(raw);
+    return {raw, name: name || 'okänt grafikkort', software, integrated};
+  }
+  {
+    const g = gpuInfo(), el = $('v3-gpu');
+    if (el) {
+      el.textContent = g.software ? 'Ingen GPU (programvara)' : g.name;
+      el.className = 'gpu' + (g.software ? ' bad' : g.integrated ? ' warn' : '');
+      el.title = g.software
+        ? `Webbläsaren ritar utan grafikkort (${g.raw}). Slå på "Använd grafikacceleration när det är tillgängligt" i webbläsarens inställningar och starta om den.`
+        : g.integrated
+          ? `Renderar med ${g.name}, ett inbyggt grafikkort. Om datorn har ett kraftigare: i Windows, Inställningar → System → Skärm → Grafik, sätt webbläsaren till Hög prestanda och starta om den.`
+          : `Renderar med ${g.name}.`;
+    }
+  }
+
   function loop() {
     raf = requestAnimationFrame(loop);
     if (!visible) return;

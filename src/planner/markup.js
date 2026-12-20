@@ -76,6 +76,7 @@ export const MARKUP = (services) => `
             <label class="inl"><input type="checkbox" id="pt-dn" checked> Brusreducering</label>
             <button class="z-btn z-btn-primary z-btn-sm" id="pt-go">Rendera</button>
             <button class="z-btn z-btn-secondary z-btn-sm" id="pt-save">Spara bild</button>
+            <span class="gpu" id="v3-gpu"></span>
           </div>
         </div>
         <div id="v3-status"></div>
