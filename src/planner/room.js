@@ -119,7 +119,7 @@ export function compileRoom(spec) {
       const [x, y, w, hh] = bbox([p]);
       const inner = sideOf([-e.n[0], -e.n[1]]);
       const name = h.name || HOLE_TYPES[h.type]?.name || 'Öppning';
-      if (h.type === 'window') windows.push({ id: h.id, name, x, y, w, h: hh, inner, sill: h.sill ?? 90, head: h.head ?? 210 });
+      if (h.type === 'window') windows.push({ id: h.id, name, x, y, w, h: hh, inner, sill: h.sill ?? 90, head: h.head ?? 210, sashes: h.sashes ?? 2, bars: h.bars || 'none' });
       else openings.push({ id: h.id, name, x, y, w, h: hh, head: h.head ?? 210, door: h.type === 'door', swing: h.type === 'door' ? { hinge: pt(h.t), dir: e.d, into: [-e.n[0], -e.n[1]], w: h.w, flip: !!h.flip } : null, closed: h.type === 'door' && !!h.closed });
     }
     if (end - s > 0.5) walls.push([pt(s), pt(end), pt(end, t), pt(s, t)]);

@@ -248,3 +248,12 @@ body.pt #pt-go { background: #e5484d; color: #fff; }
 #plan.measuring .meas:not(.live):hover rect { fill: #111; }
 #plan:not(.measuring) .meas { pointer-events: none; }
 #t-measure.on { background: var(--_theme---text); color: var(--_theme---background); }
+
+/* apparater på bänken och markeringsruta */
+.c-appl { fill: #d9dadb; stroke: #2b2b2b; stroke-width: .6; }
+.c-applin { fill: #9a9c9f; stroke: #2b2b2b; stroke-width: .4; }
+.marquee { fill: rgba(31, 95, 168, .08); stroke: #1f5fa8; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.v3hint { position: absolute; right: 12px; bottom: 12px; max-width: min(560px, calc(100% - 24px)); display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--_theme---text);
+  background: var(--_theme---header-background); backdrop-filter: blur(10px); border: 1px solid var(--_theme---border); border-radius: 10px; padding: 6px 6px 6px 10px; }
+.v3hint .z-tool { white-space: nowrap; }
+body.pt .v3hint { display: none; }

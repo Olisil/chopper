@@ -6,7 +6,7 @@ export const STYLE_OPTIONS = {
     ['morkgron','Mörkgrön','#3E5246'],['marin','Marinblå','#2F3E52'],['antracit','Antracit','#3A3B3D'],['ek','Ek','wood:oak'],['valnot','Valnöt','wood:walnut'],['svart','Svart','#1E1E1F']],
   handle: [['stal','Stång, rostfri'],['svart','Stång, svart'],['massing','Knopp, mässing'],['greppl','Grepplist'],['inget','Inga (tryck)']],
   worktop: [['kvarts','Vit kvarts','#EDEBE6'],['marmor','Marmor','marble'],['betong','Grå betong','concrete'],['ek','Ek','wood:oak'],['granit','Svart granit','#1D1D1E'],['stal','Rostfritt','steel']],
-  floor: [['ek','Ekparkett','floor:oak'],['klinker','Grå klinker','tile:#9C9C97:#8A8A85:60'],['schack','Schackrutigt','checker'],['terrazzo','Terrazzo','terrazzo']],
+  floor: [['ek','Ekparkett','floor:oak'],['fiskben','Fiskbensparkett, ek','floor:herring'],['fiskbenljus','Fiskbensparkett, ljus ek','floor:herring-light'],['klinker','Grå klinker','tile:#9C9C97:#8A8A85:60'],['schack','Schackrutigt','checker'],['terrazzo','Terrazzo','terrazzo']],
   splash: [['kakel','Vitt kakel','tile:#F4F3EF:#CFCCC4:10'],['gront','Grönt kakel','tile:#6F8C77:#C9CFC6:10'],['bank','Samma som bänken','worktop'],['ingen','Ingen (vägg)','wall']],
   wall: [['vit','Vit','#F1EFEA'],['varm','Varmvit','#EDE6DA'],['gron','Ljusgrön','#D7DED2'],['gra','Ljusgrå','#D9D8D4']],
 };
@@ -28,6 +28,8 @@ export const CATALOG = [
   {cat:'Bänkskåp', key:'base_sink', name:'Diskbänksskåp', kind:'base', front:'sink', widths:[60,80,100], w:80, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:110},
   {cat:'Bänkskåp', key:'base_corner', name:'Hörnskåp (dött hörn)', kind:'base', front:'blind', widths:[60,65], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:0},
   {cat:'Bänkskåp', key:'base_filler', name:'Passbit / öppen bänk', kind:'base', front:'filler', widths:[5,10,15,20], custom:true, w:10, d:60, depths:[35,40,60,65], z0:0, h:90, snap:'wall', need:0},
+  {cat:'Bänkskåp', key:'wine_under_glass', name:'Vinkyl under bänk, glasdörr', kind:'base', front:'wineglass', widths:[15,30,45,60], w:60, d:60, depths:[57,60], z0:0, h:90, snap:'wall', need:110, info:'Inbyggd vinkyl under bänken med glasdörr, nischhöjd 82 cm. Vanliga bredder 15, 30, 45 och 60 cm.'},
+  {cat:'Bänkskåp', key:'wine_under', name:'Vinkyl under bänk, med lucka', kind:'base', front:'winedoor', widths:[30,45,60], w:60, d:60, depths:[57,60], z0:0, h:90, snap:'wall', need:110, info:'Integrerad vinkyl bakom en lucka som matchar köket.'},
   {cat:'Bänkskåp', key:'dm', name:'Diskmaskin, integrerad', kind:'base', front:'dm', widths:[45,60], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:120, tags:['dm']},
   {cat:'Bänkskåp', key:'oven_base', name:'Ugn under bänk', kind:'base', front:'oven', widths:[60], w:60, d:60, depths:[60,65], z0:0, h:90, snap:'wall', need:120, tags:['oven']},
 
@@ -36,6 +38,10 @@ export const CATALOG = [
   {cat:'Högskåp', key:'tall_fridge', name:'Integrerad kyl/frys', kind:'tall', front:'fridgefreezer', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:120, tags:['fridge']},
   {cat:'Högskåp', key:'tall_fridge1', name:'Integrerad kyl', kind:'tall', front:'tall', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:120, tags:['fridge'], label:'Kyl'},
   {cat:'Högskåp', key:'tall_freezer', name:'Integrerad frys', kind:'tall', front:'tall', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:110, label:'Frys'},
+  {cat:'Högskåp', key:'wine_tall_glass', name:'Vinkyl i högskåp, glasdörr', kind:'tall', front:'wineglass', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:110, label:'Vinkyl', info:'Inbyggd vinkyl med glasdörr i nisch 178 cm, skåp ovanför.'},
+  {cat:'Högskåp', key:'wine_tall', name:'Vinkyl i högskåp, med lucka', kind:'tall', front:'winedoor', widths:[60], w:60, d:60, z0:0, h:220, snap:'wall', need:110, label:'Vinkyl', info:'Integrerad vinkyl i nisch 178 cm bakom en lucka som matchar köket.'},
+  {cat:'Högskåp', key:'wine_free', name:'Fristående vinkyl, glasdörr', kind:'tall', front:'winefree', widths:[60], w:60, d:60, z0:0, h:185, snap:'wall', need:110, fixed:true, label:'Vinkyl', info:'Fristående vinkyl 60 × 60 cm, 185 cm hög.'},
+  {cat:'Högskåp', key:'wine_free_small', name:'Fristående vinkyl, liten', kind:'tall', front:'winefree', widths:[40,60], w:40, d:57, z0:0, h:85, snap:'wall', need:110, label:'Vin', info:'Liten fristående vinkyl, 85 cm hög.'},
   {cat:'Högskåp', key:'tall_app', name:'Apparatskåp (jalusi)', kind:'tall', front:'appliance', widths:[50,60], w:60, d:60, z0:0, h:220, snap:'wall', need:110},
   {cat:'Högskåp', key:'fridge_free', name:'Kyl/frys fristående, rostfri', kind:'tall', front:'freefridge', widths:[60,70], w:60, d:65, z0:0, h:186, snap:'wall', need:120, tags:['fridge']},
 
@@ -55,6 +61,11 @@ export const CATALOG = [
   {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'table', widths:[80,90,100,110,120], custom:true, w:110, d:110, depths:[80,90,100,110,120], z0:0, h:75, r:999, snap:'free', tags:['table'], info:'Dra i kanterna för att göra det ovalt, och i prickarna för att ändra rundningen.'},
   {cat:'Öar och bord', key:'chair', name:'Stol', kind:'chair', widths:[45], w:45, d:45, z0:0, h:85, snap:'free', tags:['chair']},
   {cat:'Öar och bord', key:'barstool', name:'Barstol', kind:'stool', widths:[40], w:40, d:40, z0:0, h:75, snap:'free', tags:['chair']},
+  {cat:'Apparater på bänken', key:'moccamaster', name:'Moccamaster KBG Select', short:'Mocca', kind:'appliance', model:'moccamaster', fixed:true, w:17, d:32, z0:90, h:36, snap:'free', acolor:'black', info:'Kaffebryggare, 17 × 32 cm, 36 cm hög.'},
+  {cat:'Apparater på bänken', key:'rocket_appartamento', name:'Rocket Appartamento', short:'Rocket', kind:'appliance', model:'e61', fixed:true, w:27, d:43, z0:90, h:36, snap:'free', info:'Espressomaskin med E61-grupp, 27 × 43 cm, 36 cm hög.'},
+  {cat:'Apparater på bänken', key:'lelit_marax', name:'Lelit Mara X', short:'Lelit', kind:'appliance', model:'lelit', fixed:true, w:22, d:41, z0:90, h:35, snap:'free', info:'Espressomaskin med E61-grupp, 22 × 41 cm, 35 cm hög.'},
+  {cat:'Apparater på bänken', key:'sage_barista_express', name:'Sage Barista Express', short:'Sage', kind:'appliance', model:'sage', fixed:true, w:32, d:35, z0:90, h:40, snap:'free', info:'Espressomaskin med kvarn, 32 × 35 cm, 40 cm hög.'},
+  {cat:'Apparater på bänken', key:'delonghi_dedica', name:"De'Longhi Dedica", short:'Dedica', kind:'appliance', model:'dedica', fixed:true, w:15, d:33, z0:90, h:31, snap:'free', info:'Smal espressomaskin, 15 × 33 cm, 31 cm hög.'},
   {cat:'Öar och bord', key:'bench', name:'Kökssoffa / fönstersoffa', kind:'bench', widths:[100,120,140,160], custom:true, w:140, d:45, depths:[40,45,50,60], z0:0, h:85, snap:'wall'},
 
   {cat:'Rum', key:'partition', name:'Vägg 8 cm', kind:'partition', widths:[30,60,100,150], custom:true, w:100, d:8, z0:0, h:252, snap:'free'},

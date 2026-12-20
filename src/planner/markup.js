@@ -79,6 +79,7 @@ export const MARKUP = (services) => `
           </div>
         </div>
         <div id="v3-status"></div>
+        <div class="v3hint"><span>Klicka på en lucka eller låda för att öppna den. Ett markerat objekt dras för att flytta, de blå kulorna ändrar storlek. <kbd>Skift</kbd>-klick markerar flera.</span><button class="z-tool" id="v3-fronts">Öppna alla luckor</button></div>
       </div>
     </section>
     <aside id="side" class="ch-panel" aria-label="Egenskaper och kontroller">

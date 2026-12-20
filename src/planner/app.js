@@ -16,7 +16,16 @@ const withIds = items => items.map(i => ({...i, id: 'i' + (seq++)}));
 const stripIds = items => items.map(({id, ...r}) => r);
 export let V = null;       // aktuell variant
 let P = null;              // aktuellt kök: {id, where, name, room, variants, dirty}
-let sel = null;            // markerat objekt-id
+let sel = null;            // markerat objekt-id (det senast klickade)
+const multi = new Set();   // flera markerade objekt (Skift-klick eller dra en ruta med Skift)
+/** Every selected item id: the multi-selection, or just the one. */
+const selIds = () => multi.size ? [...multi].filter(id => getItem(id)) : (sel && getItem(sel) ? [sel] : []);
+function setSel(id, add = false) {
+  if (!add) { multi.clear(); sel = id; return; }
+  if (!multi.size && sel) multi.add(sel);
+  if (id) { if (multi.has(id)) { multi.delete(id); sel = [...multi].pop() || null; } else { multi.add(id); sel = id; } }
+  if (multi.size === 1) { sel = [...multi][0]; multi.clear(); }
+}
 let rsel = null;           // markerat i rumsläget: {type:'edge', i} | {type:'hole', id}
 let undoStack = [], redoStack = [];
 let checks = {list: [], marks: [], tri: null, runs: []};
@@ -32,7 +41,7 @@ function loadVariant(src) {
   V.style = {...DEFAULT_STYLE, ...(V.style || {})};
   V.sills = V.sills || {};
   V.measures = V.measures || [];
-  sel = null;
+  sel = null; multi.clear();
   refresh(true);
 }
 /** Writes the working variant back into the project. */
@@ -63,6 +72,7 @@ function restore(s) {
   P.room = o.room;
   if (roomChanged) { useRoom(); renderRoom(); validateRsel(); }
   if (!V.items.find(i => i.id === sel)) sel = null;
+  for (const id of [...multi]) if (!getItem(id)) multi.delete(id);
   markDirty(); refresh(true);
 }
 let draftT = 0;
@@ -78,7 +88,34 @@ function saveDraft() {
   try { localStorage.setItem('chopper.draft', JSON.stringify({P, variant: V.id, mode: mode === '3d' ? '2d' : mode, sun: ui.sun})); } catch (e) {}
 }
 const getItem = id => V.items.find(i => i.id === id);
-export function selectItem(id) { sel = id; renderItems(); renderMarks(); renderProps(); }
+export function selectItem(id, add = false) { setSel(id, add); renderItems(); renderMarks(); renderProps(); }
+export const selId = () => sel;
+export const selList = () => selIds();
+/** Starts moving the selection with the pointer at px, py; the item under the pointer leads and snaps, the rest follow it. */
+function moveStart(id, px, py) {
+  const it = getItem(id), ids = selIds().includes(id) ? selIds() : [id];
+  const lead = new Set(ids), kids = [];
+  for (const o of V.items) if (['hob','sink'].includes(kindOf(o)) && !lead.has(o.id)) { const h = hostOf(o, V.items); if (h && lead.has(h.id)) kids.push(o); }
+  const group = [...ids.filter(x => x !== id).map(getItem), ...kids].map(o => ({o, x: o.x, y: o.y}));
+  return {type: 'item', id, dx: it.x - px, dy: it.y - py, x0: it.x, y0: it.y, group, before: snapshot(), moved: false};
+}
+function moveTo(d, px, py, free) {
+  const it = getItem(d.id); if (!it) return [];
+  it.x = px + d.dx; it.y = py + d.dy; d.moved = true;
+  snapItem(it, V.items.filter(o => !d.group.some(g => g.o === o)), free);
+  const ddx = it.x - d.x0, ddy = it.y - d.y0;
+  for (const g of d.group) { g.o.x = g.x + ddx; g.o.y = g.y + ddy; }
+  checks = runChecks(V); renderItems(); renderMarks();
+  return [it.id, ...d.group.map(g => g.o.id)];
+}
+// Redigering från 3D-vyn: samma flytt, fästning och storleksändring som i planen.
+export const edit3D = {
+  sides: it => sidesOf(it),
+  moveStart, move: moveTo,
+  resizeStart(id, side) { return startResize(getItem(id), side); },
+  resize(d, px, py, free) { doResize(d, px, py, free); },
+  end(d) { if (d.moved) { commit(d.before); renderProps(); } },
+};
 
 function refresh(full) {
   checks = runChecks(V);
@@ -102,7 +139,7 @@ function sidesOf(it) {
 function renderHandles() {
   const g = $('g-handles'); if (!g) return;
   if (!V || !svg) { g.innerHTML = ''; return; }
-  const it = mode === '2d' ? getItem(sel) : null;
+  const it = mode === '2d' && selIds().length === 1 ? getItem(sel) : null;
   if (!it || (drag && drag.type === 'item' && drag.moved)) { g.innerHTML = ''; return; }
   const k = pxCm(), w = W(it), d = D(it), rot = it.rot || 0;
   let s = `<g transform="translate(${it.x} ${it.y}) rotate(${rot})">`;
@@ -166,6 +203,16 @@ function runLines(w, d, x0, y0, cls = 'hatch') {
   for (let i = 1; i < n; i++) { const x = x0 + w * i / n; s += `<line class="${cls}" x1="${x}" x2="${x}" y1="${y0}" y2="${-y0}"/>`; }
   return s;
 }
+// spröjsindelning i varje fönsterblad: kolumner × rader
+const BARS = [['none', 'Inga'], ['1x2', '2 rutor, en tvärspröjs'], ['2x1', '2 rutor, en lodrät'], ['1x3', '3 rutor över varandra'], ['2x2', '4 rutor'], ['2x3', '6 rutor'], ['3x3', '9 rutor'], ['2x4', '8 rutor']];
+/** Units with side-hung doors, whose hinge side can be chosen. */
+function hasDoors(it) {
+  const d = defOf(it), f = it.front || d.front;
+  if (d.kind === 'base') return !['drawers', 'dm', 'oven', 'blind', 'filler'].includes(f);
+  if (d.kind === 'tall') return f !== 'freefridge';
+  if (d.kind === 'wall') return f !== 'tambour';
+  return false;
+}
 /** A rectangle with its own radius in each corner: [back-left, back-right, front-right, front-left]. */
 function roundRectPath(x, y, w, h, [a, b, c, d]) {
   const f = v => Math.round(v * 100) / 100;
@@ -183,11 +230,18 @@ function itemSVG(it) {
     s += R(cls) + (f !== 'filler' && f !== 'blind' ? frontLine : '');
     if (f === 'blind') s += `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
     if (f === 'run') s += runLines(w, d, x0, y0);
-    label = {dm:'DM', oven:'Ugn', sink:'Disk', drawers:'Lådor', door:'', blind:'Hörn', filler:'', run:''}[f] ?? '';
+    if (f === 'wineglass' || f === 'winedoor') s += `<path class="hatch" d="M${x0 + 3} ${-y0 - 3}L${-x0 - 3} ${-y0 - 3}"/>`;
+    label = {dm:'DM', oven:'Ugn', sink:'Disk', drawers:'Lådor', door:'', blind:'Hörn', filler:'', run:'', wineglass:'Vin', winedoor:'Vin'}[f] ?? '';
   } else if (k === 'tall') {
-    s += R(it.key === 'fridge_free' ? 'c-steel' : 'c-tall') + frontLine + `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
+    s += R(it.key === 'fridge_free' || def.front === 'winefree' ? 'c-steel' : 'c-tall') + frontLine + `<path class="hatch" d="M${x0} ${y0}L${-x0} ${-y0}M${-x0} ${y0}L${x0} ${-y0}"/>`;
     label = def.label || {fridgefreezer:'Kyl/frys', oven2:'Ugn+mikro', appliance:'Apparat', freefridge:'Kyl/frys', tall:'Hög'}[def.front] || '';
   } else if (k === 'wall') { s += R('c-upper') + (def.front === 'run' ? runLines(w, d, x0, y0, 'zone') : ''); label = def.label || ''; }
+  else if (k === 'appliance') {
+    s += `<rect class="c-appl" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="2"/>`;
+    if (def.model === 'moccamaster') s += `<circle class="c-applin" cx="0" cy="${d / 2 - 8.5}" r="6"/>`;
+    else s += `<circle class="c-applin" cx="0" cy="${d / 2 - 6}" r="3.6"/>`;
+    label = def.short || def.name;
+  }
   else if (k === 'top') { s += rr4.some(v => v) ? `<path class="c-wood" d="${roundRectPath(x0, y0, w, d, rr4)}"/>` : R('c-wood'); label = ''; }
   else if (k === 'hood') { s += R('c-upper') + `<rect class="c-upper" x="-13" y="${y0}" width="26" height="25"/>`; label = 'Fläkt'; }
   else if (k === 'shelfwall') { s += R('c-upper'); label = 'Hylla'; }
@@ -219,7 +273,7 @@ function itemSVG(it) {
   const layer = ['wall','hood','shelfwall'].includes(k) ? 'up' : ['hob','sink'].includes(k) ? 'in' : 'fl';
   const hidden = layer === 'up' && !ui.showUpper ? ' style="opacity:.25"' : '';
   const doorHit = k === 'door' && it.open !== false ? `<rect class="hit" x="${x0}" y="0" width="${w}" height="${w}"><title>Klicka för att stänga dörren</title></rect>` : k === 'door' ? '<title>Klicka för att öppna dörren</title>' : '';
-  return {layer, html: `<g class="item${it.id === sel ? ' sel' : ''}" data-id="${it.id}" data-kind="${k}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/>${doorHit}</g>`};
+  return {layer, html: `<g class="item${it.id === sel || multi.has(it.id) ? ' sel' : ''}" data-id="${it.id}" data-kind="${k}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/>${doorHit}</g>`};
 }
 function renderItems() {
   const parts = {fl: '', in: '', up: ''};
@@ -255,6 +309,7 @@ function renderMarks() {
     }
     s += `<polygon class="selmark" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`;
   }
+  if (drag?.type === 'box') { const [a, b] = [drag.a, drag.b]; s += `<rect class="marquee" x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(b[0] - a[0])}" height="${Math.abs(b[1] - a[1])}"/>`; }
   if (drag && ['item', 'resize'].includes(drag.type)) for (const [p, q] of snapGuides) s += `<line class="guide" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`;
   $('g-marks').innerHTML = s;
   renderHandles(); renderMeasures();
@@ -413,6 +468,7 @@ function renderRoomPanels() {
     q += `<label>Typ<select id="h-type">${Object.entries(HOLE_TYPES).map(([k, v]) => `<option value="${k}"${k === hh.type ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>`;
     q += `<div class="two"><label>Bredd (cm)<input class="z-input" type="number" id="h-w" min="30" max="${Math.round(e.L)}" value="${Math.round(hh.w)}"></label><label>Från hörnet (cm)<input class="z-input" type="number" id="h-t" min="0" max="${Math.round(e.L - hh.w)}" value="${Math.round(hh.t)}"></label></div>`;
     q += `<div class="two">${hh.type === 'window' ? `<label>Bröstning (cm)<input class="z-input" type="number" id="h-sill" min="0" max="200" value="${hh.sill ?? 90}"></label>` : ''}<label>Överkant (cm)<input class="z-input" type="number" id="h-head" min="100" max="${R.room.height}" value="${hh.head ?? 210}"></label></div>`;
+    if (hh.type === 'window') q += `<div class="two"><label>Fönsterblad<select id="h-sashes">${[1, 2, 3, 4].map(n => `<option value="${n}"${(hh.sashes ?? 2) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label>Spröjs i varje blad<select id="h-bars">${BARS.map(([v, n]) => `<option value="${v}"${(hh.bars || 'none') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
     if (hh.type === 'door') q += `<label class="check"><input type="checkbox" id="h-flip"${hh.flip ? ' checked' : ''}> Gångjärn på andra sidan</label><label class="check"><input type="checkbox" id="h-closed"${hh.closed ? ' checked' : ''}> Stängd</label>`;
     q += `<div class="tool-row"><button class="z-btn z-btn-danger z-btn-sm" id="h-del">Ta bort</button></div>`;
   } else {
@@ -456,6 +512,8 @@ function wireRoomPanels() {
     if (id === 'h-head') setHole(hh.id, {head: Math.max(100, Math.min(R.room.height, +v || 210))});
     if (id === 'h-flip') setHole(hh.id, {flip: e.target.checked});
     if (id === 'h-closed') setHole(hh.id, {closed: e.target.checked});
+    if (id === 'h-sashes') setHole(hh.id, {sashes: +v});
+    if (id === 'h-bars') setHole(hh.id, {bars: v});
   });
   right.addEventListener('click', e => { if (e.target.closest('#h-del') && rsel?.type === 'hole') delHole(rsel.id); });
 }
@@ -716,12 +774,16 @@ function wirePlan() {
     }
     const rd = e.target.closest('[data-rdoor]');
     if (rd) { toggleRoomDoor(rd.dataset.rdoor); drag = null; return; }
-    const g = e.target.closest('.item');
+    const g = e.target.closest('.item'), add = e.shiftKey || e.ctrlKey || e.metaKey;
     if (g) {
       const it = getItem(g.dataset.id);
-      sel = it.id;
-      drag = {type: 'item', id: it.id, dx: it.x - px, dy: it.y - py, before: snapshot(), moved: false};
+      if (add) { setSel(it.id, true); renderItems(); renderMarks(); renderProps(); if (!selIds().includes(it.id)) { drag = null; return; } }
+      else if (!selIds().includes(it.id)) setSel(it.id);
+      else sel = it.id;
+      drag = moveStart(it.id, px, py);
       renderItems(); renderMarks(); renderProps();
+    } else if (add && mode === '2d') {
+      drag = {type: 'box', a: [px, py], b: [px, py], base: selIds(), moved: false};
     } else {
       drag = {type: 'pan', sx: e.clientX, sy: e.clientY, v: {...view}, moved: false};
     }
@@ -732,12 +794,16 @@ function wirePlan() {
     if (drag.type === 'resize') { const [px, py] = toPlan(e); doResize(drag, px, py, e.altKey); return; }
     if (drag.type === 'radius') { const [px, py] = toPlan(e); doRadius(drag, px, py, e.altKey); return; }
     if (drag.type === 'item') {
-      const it = getItem(drag.id), [px, py] = toPlan(e);
-      it.x = px + drag.dx; it.y = py + drag.dy; drag.moved = true;
-      snapItem(it, V.items, e.altKey);
-      if (isRun(it) && drag.kids === undefined) drag.kids = V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it).map(o => ({o, l: toLocal(it, o.x, o.y), r: o.rot - it.rot}));
-      if (drag.kids) for (const k of drag.kids) { [k.o.x, k.o.y] = toWorld(it, k.l[0], k.l[1]); k.o.rot = it.rot + k.r; }
-      checks = runChecks(V); renderItems(); renderMarks();
+      const [px, py] = toPlan(e); moveTo(drag, px, py, e.altKey);
+    } else if (drag.type === 'box') {
+      // markera allt som ruta täcker
+      drag.b = toPlan(e); drag.moved = true;
+      const x0 = Math.min(drag.a[0], drag.b[0]), x1 = Math.max(drag.a[0], drag.b[0]), y0 = Math.min(drag.a[1], drag.b[1]), y1 = Math.max(drag.a[1], drag.b[1]);
+      const inside = V.items.filter(o => footprint(o).every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)).map(o => o.id);
+      multi.clear(); for (const id of [...drag.base, ...inside]) multi.add(id);
+      sel = inside[inside.length - 1] || drag.base[drag.base.length - 1] || null;
+      if (multi.size === 1) { sel = [...multi][0]; multi.clear(); }
+      renderItems(); renderMarks(); renderProps();
     } else if (drag.type === 'edge') {
       const [px, py] = toPlan(e), off = Math.round((px - drag.p0[0]) * drag.n[0] + (py - drag.p0[1]) * drag.n[1]);
       const F1 = moveEdge(drag.F0, drag.i, [drag.n[0] * off, drag.n[1] * off]);
@@ -767,6 +833,7 @@ function wirePlan() {
     else if ((d.type === 'resize' || d.type === 'radius') && d.moved) { commit(d.before); renderProps(); }
     else if (d.type === 'resize' || d.type === 'radius') renderMarks();
     else if (d.type === 'item' && d.moved) commit(d.before);
+    else if (d.type === 'box') renderMarks();
     else if (d.type === 'item' && kindOf(getItem(d.id)) === 'door') toggleDoorItem(d.id);
     else if (d.type === 'edge') {
       if (d.moved) {
@@ -778,7 +845,7 @@ function wirePlan() {
     } else if (d.type === 'hole') { if (d.moved) roomChanged(d.before); }
     else if (d.type === 'pan' && !d.moved) {
       if (mode === 'room') { rsel = null; renderEdit(); renderRoomPanels(); }
-      else { sel = null; renderItems(); renderMarks(); renderProps(); }
+      else { setSel(null); renderItems(); renderMarks(); renderProps(); }
     }
   });
   svg.addEventListener('wheel', e => {
@@ -799,7 +866,7 @@ function setMeasure(on) {
   ui.measure = on;
   $('t-measure')?.classList.toggle('on', on);
   svg.classList.toggle('measuring', on);
-  if (on) { sel = null; refresh(); toast('Dra för att mäta. Klicka på ett mått för att ta bort det. Esc avslutar.'); }
+  if (on) { setSel(null); refresh(); toast('Dra för att mäta. Klicka på ett mått för att ta bort det. Esc avslutar.'); }
   renderMeasures();
 }
 function measurePoint(px, py, from, free) {
@@ -920,7 +987,7 @@ function addItem(key, at) {
   if (mode === 'room') setMode('2d');
   const before = snapshot();
   const it = {key, x: at ? at[0] : view.x + view.w / 2, y: at ? at[1] : view.y + view.h / 2, rot: 0, id: 'i' + (seq++)};
-  V.items.push(it); snapItem(it, V.items, false); sel = it.id;
+  V.items.push(it); snapItem(it, V.items, false); setSel(it.id);
   // En diskbänk kommer med sin diskho, mitt på bänken; den går att flytta längs bänken.
   const combo = CAT[key].combo;
   if (combo && CAT[combo]) { const s = {key: combo, x: it.x, y: it.y, rot: it.rot, id: 'i' + (seq++)}; V.items.push(s); snapItem(s, V.items, false); }
@@ -933,18 +1000,33 @@ function setProp(id, patch) {
   commit(before);
 }
 function rotateSel(delta) {
+  const ids = selIds();
+  if (ids.length > 1) { // vrid gruppen runt sin mitt
+    const before = snapshot(), its = ids.map(getItem);
+    const c = [its.reduce((a, o) => a + o.x, 0) / its.length, its.reduce((a, o) => a + o.y, 0) / its.length];
+    const r = delta * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
+    for (const o of its) { const dx = o.x - c[0], dy = o.y - c[1]; o.x = Math.round((c[0] + dx * cs - dy * sn) * 10) / 10; o.y = Math.round((c[1] + dx * sn + dy * cs) * 10) / 10; o.rot = ((o.rot || 0) + delta + 360) % 360; }
+    return commit(before);
+  }
   const it = getItem(sel); if (!it) return;
   const before = snapshot();
   it.rot = ((it.rot || 0) + delta + 360) % 360;
   if (defOf(it).snap === 'wall') { const {uy} = axes(it); it.x += uy[0] * 2; it.y += uy[1] * 2; snapItem(it, V.items, false); }
   commit(before);
 }
-function delSel() { if (!sel) return; const before = snapshot(); V.items = V.items.filter(i => i.id !== sel); sel = null; commit(before); }
+function delSel() { const ids = new Set(selIds()); if (!ids.size) return; const before = snapshot(); V.items = V.items.filter(i => !ids.has(i.id)); setSel(null); commit(before); }
 function dupSel() {
+  const ids = selIds();
+  if (ids.length > 1) { // kopiera gruppen och lägg kopian bredvid, 30 cm åt höger och nedåt
+    const before = snapshot(), out = [];
+    for (const id of ids) { const n = {...clone(getItem(id)), id: 'i' + (seq++)}; n.x += 30; n.y += 30; V.items.push(n); out.push(n.id); }
+    multi.clear(); for (const id of out) multi.add(id); sel = out[out.length - 1];
+    return commit(before);
+  }
   const it = getItem(sel); if (!it) return;
   const before = snapshot(), n = {...clone(it), id: 'i' + (seq++)}, {ux} = axes(it);
   n.x += ux[0] * W(it); n.y += ux[1] * W(it);
-  V.items.push(n); snapItem(n, V.items, false); sel = n.id; commit(before);
+  V.items.push(n); snapItem(n, V.items, false); setSel(n.id); commit(before);
 }
 function onKey(e) {
   if (!document.body.contains(svg)) return;
@@ -962,10 +1044,11 @@ function onKey(e) {
   else if (k === 'escape' && ui.measure) setMeasure(false);
   else if (k === 'r') rotateSel(e.shiftKey ? -90 : 90);
   else if (k === 'delete' || k === 'backspace') { if (sel) { e.preventDefault(); delSel(); } }
-  else if (k === 'escape') { sel = null; refresh(); }
-  else if (k.startsWith('arrow') && sel) {
-    e.preventDefault(); const it = getItem(sel), st = e.shiftKey ? 10 : 1, before = snapshot();
-    if (k === 'arrowleft') it.x -= st; if (k === 'arrowright') it.x += st; if (k === 'arrowup') it.y -= st; if (k === 'arrowdown') it.y += st;
+  else if (k === 'escape') { setSel(null); refresh(); }
+  else if (mod && k === 'a' && mode === '2d') { e.preventDefault(); multi.clear(); for (const o of V.items) multi.add(o.id); sel = V.items[V.items.length - 1]?.id || null; if (multi.size < 2) multi.clear(); refresh(); }
+  else if (k.startsWith('arrow') && selIds().length) {
+    e.preventDefault(); const st = e.shiftKey ? 10 : 1, before = snapshot();
+    for (const it of selIds().map(getItem)) { if (k === 'arrowleft') it.x -= st; if (k === 'arrowright') it.x += st; if (k === 'arrowup') it.y -= st; if (k === 'arrowdown') it.y += st; }
     commit(before);
   }
 }
@@ -986,7 +1069,15 @@ function renderCatalog(q = '') {
 const opt = (list, cur, fmt = v => v) => list.map(v => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
 function renderProps() {
   const it = getItem(sel), box = $('props');
-  if (!it) { box.innerHTML = `<p class="hint">Klicka på ett objekt för att ändra det. Dra från katalogen eller klicka på en byggkloss för att lägga till.</p><p class="keys"><kbd>R</kbd> vrid · <kbd>Del</kbd> ta bort · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicera · <kbd>Alt</kbd> dra utan att fästa · piltangenter flyttar 1 cm</p>`; return; }
+  if (selIds().length > 1) {
+    const ids = selIds();
+    box.innerHTML = `<div class="ph"><strong>${ids.length} objekt markerade</strong><span>${esc([...new Set(ids.map(id => defOf(getItem(id)).name))].slice(0, 4).join(', '))}${new Set(ids.map(id => defOf(getItem(id)).name)).size > 4 ? '…' : ''}</span></div>
+      <p class="hint">Dra i något av dem för att flytta alla. <kbd>Skift</kbd>-klicka för att lägga till eller ta bort ett objekt, eller håll <kbd>Skift</kbd> och dra en ruta. Piltangenterna flyttar alla, <kbd>R</kbd> vrider gruppen.</p>
+      <div class="tool-row"><button class="z-btn z-btn-sm" id="p-mrot">Vrid 90°</button><button class="z-btn z-btn-sm" id="p-mdup">Duplicera</button><button class="z-btn z-btn-sm danger" id="p-mdel">Ta bort</button></div>`;
+    $('p-mrot').onclick = () => rotateSel(90); $('p-mdup').onclick = dupSel; $('p-mdel').onclick = delSel;
+    return;
+  }
+  if (!it) { box.innerHTML = `<p class="hint">Klicka på ett objekt för att ändra det. Dra från katalogen eller klicka på en byggkloss för att lägga till.</p><p class="keys"><kbd>R</kbd> vrid · <kbd>Del</kbd> ta bort · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicera · <kbd>Alt</kbd> dra utan att fästa · piltangenter flyttar 1 cm · <kbd>Skift</kbd>-klick eller <kbd>Skift</kbd>+dra en ruta markerar flera</p>`; return; }
   const def = defOf(it);
   const widths = def.widths || [def.w];
   let h = `<div class="ph"><strong>${esc(def.name)}</strong><span>${esc(def.cat)}</span></div>`;
@@ -1003,7 +1094,9 @@ function renderProps() {
     if (!all || ui.rsep) h += `<div class="radii">${['Bak vänster', 'Bak höger', 'Fram vänster', 'Fram höger'].map((n, j) => { const i = [0, 1, 3, 2][j]; return `<label>${n}<input type="number" min="0" max="${Math.floor(m)}" step="1" data-ri="${i}" value="${Math.round(r4[i])}"></label>`; }).join('')}</div>`;
     h += `<p class="hint">Dra i prickarna i hörnen för att runda dem${canResizeW(it) ? ' och i kanterna för storleken' : ''}. Håll <kbd>Alt</kbd> för ett hörn i taget.</p>`;
   }
-  if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
+  if (['base'].includes(def.kind) && !['dm','oven','wineglass','winedoor'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
+  if (hasDoors(it)) h += `<label>Luckornas gångjärn<select id="p-hinge">${[['', W(it) > 61 && !['run'].includes(it.front || def.front) ? 'Standard (dubbla utåt)' : 'Standard'], ['l', 'Vänster'], ['r', 'Höger']].map(([v, n]) => `<option value="${v}"${(it.hinge || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  if (def.kind === 'appliance') h += `<label>Färg<select id="p-acolor">${[['steel', 'Rostfritt'], ['black', 'Svart'], ['white', 'Vit'], ['creme', 'Crème'], ['red', 'Röd'], ['mint', 'Mint']].map(([v, n]) => `<option value="${v}"${(it.acolor || def.acolor || 'steel') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
   if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
   if (def.kind === 'door') h += `<label class="check"><input type="checkbox" id="p-open"${it.open === false ? '' : ' checked'}> Öppen <small class="muted">(eller klicka på dörren)</small></label>`;
   h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
@@ -1014,6 +1107,8 @@ function renderProps() {
   on('p-wsel', 'change', e => setProp(it.id, {w: +e.target.value}));
   on('p-w', 'change', e => setProp(it.id, {w: Math.max(5, +e.target.value || W(it))}));
   on('p-d', 'change', e => setProp(it.id, {d: +e.target.value}));
+  on('p-hinge', 'change', e => setProp(it.id, {hinge: e.target.value || undefined}));
+  on('p-acolor', 'change', e => setProp(it.id, {acolor: e.target.value}));
   on('p-dn', 'change', e => setProp(it.id, {d: Math.max(10, +e.target.value || D(it))}));
   on('p-r', 'change', e => { ui.rsep = false; setProp(it.id, {r: Math.max(0, +e.target.value || 0)}); });
   on('p-rsep', 'change', e => { ui.rsep = e.target.checked; if (!ui.rsep) setProp(it.id, {r: Math.round(radiiOf(it)[0])}); else renderProps(); });
@@ -1219,7 +1314,7 @@ export async function start(root, ctx) {
   $('cat-list').addEventListener('dragstart', e => { const b = e.target.closest('.card'); if (b) e.dataTransfer.setData('text/kp', b.dataset.key); });
   $('chk-list').addEventListener('click', e => {
     const li = e.target.closest('li'); if (!li) return;
-    const c = checks.list[+li.dataset.i]; if (c && c.ids[0]) { sel = c.ids[0]; if (mode !== '2d') setMode('2d'); refresh(); }
+    const c = checks.list[+li.dataset.i]; if (c && c.ids[0]) { setSel(c.ids[0]); if (mode !== '2d') setMode('2d'); refresh(); }
   });
   $('style').addEventListener('change', e => {
     const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
