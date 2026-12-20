@@ -5,7 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib as RectLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { STYLE_OPTIONS } from './catalog.js';
 import { R, pointInPoly } from './room.js';
-import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist } from './core.js';
+import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
 import { V, $, toast, selectItem, sunState } from './app.js';
 
 export async function import3D() {
@@ -273,8 +273,27 @@ export async function import3D() {
       box(g, w, 0.03, d, surface(optVal('worktop', V.style.worktop) === 'steel' ? 'wood:oak' : optVal('worktop', V.style.worktop), 0.45), 0, 0.735, 0);
       for (const s of [-1, 1]) box(g, 0.04, 0.72, 0.04, M_.blackmetal(), s * (w / 2 - 0.05), 0.36, d / 2 - 0.06);
     } else if (k === 'table') {
-      box(g, w, 0.03, d, surface('wood:oak', 0.45), 0, 0.735, 0);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(g, 0.045, 0.72, 0.045, surface('wood:oak'), sx * (w / 2 - 0.06), 0.36, sz * (d / 2 - 0.06));
+      // skiva med en egen radie i varje hörn: [bak vänster, bak höger, fram höger, fram vänster]
+      const rr = radiiOf(it).map(v => v / 100), m = Math.min(w, d) / 2;
+      const sh = new THREE.Shape(), x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
+      // formen ritas i xy och vänds upp: y i formen blir -z i rummet
+      const P = (x, z) => [x, -z];
+      sh.moveTo(...P(x0 + rr[0], z0));
+      sh.lineTo(...P(x1 - rr[1], z0)); if (rr[1]) sh.absarc(...P(x1 - rr[1], z0 + rr[1]), rr[1], Math.PI / 2, 0, true);
+      sh.lineTo(...P(x1, z1 - rr[2])); if (rr[2]) sh.absarc(...P(x1 - rr[2], z1 - rr[2]), rr[2], 0, -Math.PI / 2, true);
+      sh.lineTo(...P(x0 + rr[3], z1)); if (rr[3]) sh.absarc(...P(x0 + rr[3], z1 - rr[3]), rr[3], -Math.PI / 2, -Math.PI, true);
+      sh.lineTo(...P(x0, z0 + rr[0])); if (rr[0]) sh.absarc(...P(x0 + rr[0], z0 + rr[0]), rr[0], Math.PI, Math.PI / 2, true);
+      const geo = new THREE.ExtrudeGeometry(sh, {depth: 0.03, bevelEnabled: false, curveSegments: 24});
+      geo.rotateX(-Math.PI / 2);
+      const top = new THREE.Mesh(geo, surface('wood:oak', 0.45)); top.position.y = 0.72; top.castShadow = top.receiveShadow = true; g.add(top);
+      if (rr.every(v => v > m * 0.8)) { // runt eller ovalt: en pelarfot
+        cyl(g, 0.05, 0.7, surface('wood:oak'), 0, 0.37, 0); cyl(g, Math.min(0.25, m * 0.55), 0.02, surface('wood:oak'), 0, 0.01, 0, 0, 0, 40);
+      } else {
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sz], i) => {
+          const ins = 0.06 + rr[i] * 0.35;
+          box(g, 0.045, 0.72, 0.045, surface('wood:oak'), sx * (w / 2 - ins), 0.36, sz * (d / 2 - ins));
+        });
+      }
     } else if (k === 'roundtable') {
       const t = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, 0.03, 64), surface('wood:oak', 0.45)); t.position.y = 0.735; t.castShadow = t.receiveShadow = true; g.add(t);
       cyl(g, 0.05, 0.7, surface('wood:oak'), 0, 0.37, 0); cyl(g, 0.25, 0.02, surface('wood:oak'), 0, 0.01, 0, 0, 0, 40);

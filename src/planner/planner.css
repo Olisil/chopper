@@ -223,3 +223,16 @@ body.pt #pt-go { background: #e5484d; color: #fff; }
 .rdoor:hover { fill: #1f5fa822; }
 .ch[data-mode=room] .rdoor { pointer-events: none; }
 .item[data-kind=door] { cursor: pointer; }
+
+/* handtag för storlek och hörnradie på markerat objekt */
+.hdl { fill: #fff; stroke: #1f5fa8; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.hdl:hover { fill: #1f5fa8; }
+.hdl.corner { cursor: pointer; fill: #1f5fa8; stroke: #fff; }
+.hdl.corner:hover { fill: #fff; stroke: #1f5fa8; }
+.guide { stroke: #e5484d; stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.shapes { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 8px; }
+.shapes .z-tool.on { background: var(--_theme---text); color: var(--_theme---background); border-color: var(--_theme---text); }
+.radii { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
+.radii input { width: 100%; }
+.check.inline { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 400; }
+#g-marks, #g-marks * { pointer-events: none; } /* markeringar ska inte ta klicken från objekten */

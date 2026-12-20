@@ -13,6 +13,14 @@ export const kindOf = item => defOf(item).kind;
 export const tagsOf = item => defOf(item).tags || [];
 export const isFloorItem = item => Z0(item) < 100 && !['hob','sink'].includes(kindOf(item));
 export const isRun = item => ['base','island'].includes(kindOf(item));
+/** Corner radii of a table in local corners [back-left, back-right, front-right, front-left], each at most half the shortest side. */
+export function radiiOf(item) {
+  const r = item.r ?? defOf(item).r ?? 0, m = Math.min(W(item), D(item)) / 2;
+  return (Array.isArray(r) ? r : [r, r, r, r]).map(v => Math.max(0, Math.min(m, +v || 0)));
+}
+/** Width and depth can be changed by dragging an edge in the plan. */
+export const canResizeW = item => { const d = defOf(item); return !d.fixed && !!(d.custom || d.free); };
+export const canResizeD = item => { const d = defOf(item); return !d.fixed && !!d.depths && !!(d.custom || d.free); };
 
 export function axes(item) {
   const r = rad(item.rot || 0), c = Math.cos(r), s = Math.sin(r);
@@ -75,11 +83,46 @@ export function obstacleSegs(items, except, filter) {
 export const zOverlap = (a, b) => Z0(a) < Z0(b) + H(b) - 0.5 && Z0(b) < Z0(a) + H(a) - 0.5;
 
 // ---------- Fäst mot vägg och grannar ----------
+// Hjälplinjer från den senaste fästningen, för att rita ut vad objektet fäste mot.
+export const snapGuides = [];
+/** Points that sizes and positions can snap to: wall corners, window and door ends, corners of other items. */
+export function snapPoints(items, except) {
+  const pts = [];
+  for (const [a] of R.segs) pts.push(a);
+  for (const w of [...(R.room?.windows || []), ...(R.room?.openings || [])]) pts.push([w.x, w.y], [w.x + w.w, w.y], [w.x + w.w, w.y + w.h], [w.x, w.y + w.h]);
+  for (const o of items) if (o !== except && !['hob','sink'].includes(kindOf(o))) pts.push(...footprint(o));
+  return pts;
+}
+// Fritt placerade objekt (bord, öar): kanterna och mitten fäster mot väggar, fönster och andra objekt.
+function snapFree(item, items) {
+  const rot = ((Math.round(item.rot || 0) % 360) + 360) % 360;
+  if (rot % 90) { item.x = Math.round(item.x); item.y = Math.round(item.y); return; }
+  const [hx, hy] = rot % 180 ? [D(item) / 2, W(item) / 2] : [W(item) / 2, D(item) / 2];
+  const pts = snapPoints(items, item), TH = 6;
+  for (const ax of [0, 1]) {
+    const h = ax ? hy : hx, c = ax ? item.y : item.x, oc = ax ? item.x : item.y, oh = ax ? hx : hy;
+    let best = null;
+    for (const q of pts) {
+      if (Math.abs(q[1 - ax] - oc) > oh + 120) continue; // bara det som ligger nära
+      for (const off of [-h, 0, h]) {
+        const dd = Math.abs(q[ax] - (c + off));
+        if (dd < TH && (!best || dd < best.dd)) best = {dd, v: q[ax] - off, q, off};
+      }
+    }
+    const v = best ? best.v : Math.round(c);
+    if (ax) item.y = Math.round(v * 10) / 10; else item.x = Math.round(v * 10) / 10;
+    if (best) {
+      const e = best.q[ax];
+      snapGuides.push(ax ? [[best.q[0], e], [Math.min(Math.max(best.q[0], item.x - hx), item.x + hx), e]] : [[e, best.q[1]], [e, Math.min(Math.max(best.q[1], item.y - hy), item.y + hy)]]);
+    }
+  }
+}
 export function snapItem(item, items, free) {
   const def = defOf(item);
+  snapGuides.length = 0;
   if (free) return;
   if (def.snap === 'inset') return snapInset(item, items);
-  if (def.snap !== 'wall') { item.x = Math.round(item.x); item.y = Math.round(item.y); return; }
+  if (def.snap !== 'wall') return snapFree(item, items);
   const d = D(item), w = W(item);
   let best = null;
   for (const [a, b] of R.segs) {
@@ -109,6 +152,17 @@ export function snapItem(item, items, free) {
     cands.push(ot - W(o) / 2 - w / 2, ot + W(o) / 2 + w / 2);
   }
   cands.push(w / 2, best.L - w / 2);
+  // fönster och dörrar i väggen: kant mot kant, eller mitt för fönstret
+  const marks = [];
+  for (const win of [...R.room.windows, ...R.room.openings]) {
+    const cs = [[win.x, win.y], [win.x + win.w, win.y], [win.x + win.w, win.y + win.h], [win.x, win.y + win.h]];
+    const ns = cs.map(q => (q[0] - best.a[0]) * best.nx + (q[1] - best.a[1]) * best.ny);
+    if (Math.max(...ns) > 3 || Math.min(...ns) < -70) continue; // sitter inte i den här väggen
+    const ts = cs.map(q => (q[0] - best.a[0]) * best.tx + (q[1] - best.a[1]) * best.ty), lo = Math.min(...ts), hi = Math.max(...ts);
+    if (hi - lo < 5) continue;
+    const isWin = R.room.windows.includes(win);
+    for (const [c, at] of [[lo + w / 2, lo], [hi - w / 2, hi], [lo - w / 2, lo], [hi + w / 2, hi], ...(isWin ? [[(lo + hi) / 2, (lo + hi) / 2]] : [])]) { cands.push(c); marks.push([c, at]); }
+  }
   // vinkelräta väggar nära ändarna
   for (const [a, b] of R.segs) {
     const ex = b[0] - a[0], ey = b[1] - a[1], L = Math.hypot(ex, ey);
@@ -121,6 +175,8 @@ export function snapItem(item, items, free) {
   let snapT = null, sd = 12;
   for (const c of cands) if (Math.abs(c - t) < sd) { sd = Math.abs(c - t); snapT = c; }
   if (snapT !== null) t = snapT; else t = Math.round(t);
+  const m = snapT !== null && marks.find(([c]) => c === snapT);
+  if (m) { const at = m[1], p = (o) => [best.a[0] + best.tx * at + best.nx * o, best.a[1] + best.ty * at + best.ny * o]; snapGuides.push([p(-15), p(d + 10)]); }
   item.x = best.a[0] + best.tx * t + best.nx * d / 2;
   item.y = best.a[1] + best.ty * t + best.ny * d / 2;
   item.x = Math.round(item.x * 10) / 10; item.y = Math.round(item.y * 10) / 10;

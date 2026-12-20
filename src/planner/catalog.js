@@ -51,8 +51,8 @@ export const CATALOG = [
 
   {cat:'Öar och bord', key:'island', name:'Köksö / halvö', kind:'island', widths:[120,144,150,180,200,240,260], free:true, custom:true, w:200, d:90, depths:[60,65,66,90,100,120], z0:0, h:90, snap:'free', need:110},
   {cat:'Öar och bord', key:'table_section', name:'Bordsdel 75 cm (på ö)', kind:'tabletop', widths:[100,120,160,200], custom:true, w:160, d:55, depths:[40,55,60,75], z0:0, h:75, snap:'free'},
-  {cat:'Öar och bord', key:'table_rect', name:'Bord', kind:'table', widths:[80,120,140,160,180], custom:true, w:120, d:80, depths:[70,75,80,90], z0:0, h:75, snap:'free', tags:['table']},
-  {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'roundtable', widths:[80,90,100,110,120], w:110, d:110, z0:0, h:75, snap:'free', tags:['table'], round:true},
+  {cat:'Öar och bord', key:'table_rect', name:'Bord', kind:'table', widths:[80,120,140,160,180], custom:true, w:120, d:80, depths:[70,75,80,90,100], z0:0, h:75, r:3, snap:'free', tags:['table'], info:'Dra i kanterna för att ändra storlek och i prickarna i hörnen för att runda dem.'},
+  {cat:'Öar och bord', key:'table_round', name:'Runt bord', kind:'table', widths:[80,90,100,110,120], custom:true, w:110, d:110, depths:[80,90,100,110,120], z0:0, h:75, r:999, snap:'free', tags:['table'], info:'Dra i kanterna för att göra det ovalt, och i prickarna för att ändra rundningen.'},
   {cat:'Öar och bord', key:'chair', name:'Stol', kind:'chair', widths:[45], w:45, d:45, z0:0, h:85, snap:'free', tags:['chair']},
   {cat:'Öar och bord', key:'barstool', name:'Barstol', kind:'stool', widths:[40], w:40, d:40, z0:0, h:75, snap:'free', tags:['chair']},
   {cat:'Öar och bord', key:'bench', name:'Kökssoffa / fönstersoffa', kind:'bench', widths:[100,120,140,160], custom:true, w:140, d:45, depths:[40,45,50,60], z0:0, h:85, snap:'wall'},

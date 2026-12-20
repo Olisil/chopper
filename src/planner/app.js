@@ -1,8 +1,9 @@
 // Chopper: the kitchen planner. Plain DOM and SVG; React only draws the Nassau header around it.
 import { CATALOG, CAT, STYLE_OPTIONS, DEFAULT_STYLE } from './catalog.js';
 import { R, setRoom, compileRoom, pointInPoly, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, remapThicks, editableFromRaw, areaOf, isSimple, newProject, emptyVariant } from './room.js';
-import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats } from './core.js';
+import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats, radiiOf, canResizeW, canResizeD, snapGuides, snapPoints } from './core.js';
 import { MARKUP } from './markup.js';
+import polygonClipping from 'polygon-clipping';
 import * as store from '../lib/storage.ts';
 import { peopleDialog } from './people.js';
 
@@ -87,7 +88,36 @@ function refresh(full) {
 }
 
 // ---------- 2D-plan ----------
-function setView(b) { view = b; svg.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`); }
+function setView(b) { view = b; svg.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`); renderHandles(); }
+// ---------- Handtag: dra i kanterna och hörnen på det markerade objektet ----------
+const pxCm = () => view.w / Math.max(1, svg.clientWidth); // cm per skärmpixel
+const SIDES = {l: [-1, 0], r: [1, 0], b: [0, -1], f: [0, 1]};
+function sidesOf(it) {
+  const out = [];
+  if (canResizeW(it)) out.push('l', 'r');
+  if (canResizeD(it)) { out.push('f'); if (defOf(it).snap !== 'wall') out.push('b'); }
+  return out;
+}
+function renderHandles() {
+  const g = $('g-handles'); if (!g) return;
+  const it = mode === '2d' ? getItem(sel) : null;
+  if (!it || (drag && drag.type === 'item' && drag.moved)) { g.innerHTML = ''; return; }
+  const k = pxCm(), w = W(it), d = D(it), rot = it.rot || 0;
+  let s = `<g transform="translate(${it.x} ${it.y}) rotate(${rot})">`;
+  for (const side of sidesOf(it)) {
+    const [sx, sy] = SIDES[side], along = sx ? d : w, len = Math.min(along * 0.5, 26 * k), th = 6 * k;
+    const cx = sx * w / 2, cy = sy * d / 2, horiz = !sx;
+    s += `<rect class="hdl side" data-side="${side}" x="${cx - (horiz ? len / 2 : th / 2)}" y="${cy - (horiz ? th / 2 : len / 2)}" width="${horiz ? len : th}" height="${horiz ? th : len}" rx="${th / 2}" style="cursor:${(horiz ? (rot % 180 ? 'ew' : 'ns') : (rot % 180 ? 'ns' : 'ew'))}-resize"><title>Dra för att ändra ${side === 'l' || side === 'r' ? 'längden' : 'djupet'}</title></rect>`;
+  }
+  if (kindOf(it) === 'table') {
+    const R4 = radiiOf(it), m = Math.min(w, d) / 2;
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy], i) => {
+      const r = R4[i], inset = Math.min(m, Math.max(r, 12 * k)); // som i Figma: pricken sitter radien in från hörnet
+      s += `<circle class="hdl corner" data-corner="${i}" cx="${sx * (w / 2 - inset)}" cy="${sy * (d / 2 - inset)}" r="${4 * k}"><title>Dra mot mitten för att runda hörnen. Håll Alt för att runda bara det här hörnet.</title></circle>`;
+    });
+  }
+  g.innerHTML = s + '</g>';
+}
 function fitKitchen() {
   const [x, y, w, h] = R.room.kitchenView, r = svg.clientWidth / Math.max(1, svg.clientHeight) || 1.4;
   let vw = w, vh = h; if (vw / vh < r) vw = vh * r; else vh = vw / r;
@@ -134,6 +164,11 @@ function runLines(w, d, x0, y0, cls = 'hatch') {
   for (let i = 1; i < n; i++) { const x = x0 + w * i / n; s += `<line class="${cls}" x1="${x}" x2="${x}" y1="${y0}" y2="${-y0}"/>`; }
   return s;
 }
+/** A rectangle with its own radius in each corner: [back-left, back-right, front-right, front-left]. */
+function roundRectPath(x, y, w, h, [a, b, c, d]) {
+  const f = v => Math.round(v * 100) / 100;
+  return `M${f(x + a)} ${f(y)}H${f(x + w - b)}${b ? `A${f(b)} ${f(b)} 0 0 1 ${f(x + w)} ${f(y + b)}` : ''}V${f(y + h - c)}${c ? `A${f(c)} ${f(c)} 0 0 1 ${f(x + w - c)} ${f(y + h)}` : ''}H${f(x + d)}${d ? `A${f(d)} ${f(d)} 0 0 1 ${f(x)} ${f(y + h - d)}` : ''}V${f(y + a)}${a ? `A${f(a)} ${f(a)} 0 0 1 ${f(x + a)} ${f(y)}` : ''}Z`;
+}
 function itemSVG(it) {
   const def = defOf(it), k = def.kind, w = W(it), d = D(it), x0 = -w / 2, y0 = -d / 2, rot = it.rot || 0;
   let s = '', label = def.label || '';
@@ -166,7 +201,7 @@ function itemSVG(it) {
     s += `<circle class="mixer" cx="0" cy="${y0 + 4}" r="3"/><line class="mixer" x1="0" x2="0" y1="${y0 + 4}" y2="${y0 + 17}"/>`;
   } else if (k === 'island') { s += R('c-base') + frontLine; label = 'Ö'; }
   else if (k === 'tabletop') { s += R('c-wood'); label = 'Bordsdel'; }
-  else if (k === 'table') { s += `<rect class="c-wood" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="3"/>`; label = 'Bord'; }
+  else if (k === 'table') { s += `<path class="c-wood" d="${roundRectPath(x0, y0, w, d, radiiOf(it))}"/>`; label = 'Bord'; }
   else if (k === 'roundtable') { s += `<circle class="c-wood" r="${w / 2}"/>`; label = 'Bord'; }
   else if (k === 'chair') s += `<rect class="c-chair" x="${x0 + 2}" y="${y0 + 2}" width="${w - 4}" height="${d - 4}" rx="8"/><line class="fl" x1="${x0 + 6}" x2="${-x0 - 6}" y1="${y0 + 4}" y2="${y0 + 4}"/>`;
   else if (k === 'stool') s += `<circle class="c-chair" r="${w / 2 - 3}"/>`;
@@ -217,7 +252,9 @@ function renderMarks() {
     }
     s += `<polygon class="selmark" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`;
   }
+  if (drag && ['item', 'resize'].includes(drag.type)) for (const [p, q] of snapGuides) s += `<line class="guide" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`;
   $('g-marks').innerHTML = s;
+  renderHandles();
 }
 function toPlan(e) {
   const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
@@ -520,30 +557,65 @@ function renderSun() {
   const up = S.alt > 0.005;
   const L = [-S.toSun[0], -S.toSun[1]], ln = Math.hypot(L[0], L[1]) || 1; L[0] /= ln; L[1] /= ln;
   const off = lightOff(), beams = [];
+  // Väggar skuggar: varje väggkant dras ut längs ljusets riktning. Stängda dörrar skuggar också.
+  const FAR = 3000, close = P => [...P, P[0]], sweep = (a, b) => [a, b, [b[0] + L[0] * FAR, b[1] + L[1] * FAR], [a[0] + L[0] * FAR, a[1] + L[1] * FAR]];
+  const casters = [...r.walls, ...r.openings.filter(o => o.closed).map(o => [[o.x, o.y], [o.x + o.w, o.y], [o.x + o.w, o.y + o.h], [o.x, o.y + o.h]])];
+  const edges = casters.flatMap(W => W.map((a, i) => [a, W[(i + 1) % W.length]])).filter(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.05);
+  // skuggan inne i rummet bakom en öppning: bara det som står innanför den räknas, så att en
+  // öppning mot ett annat rum fungerar som ett fönster utåt
+  const shadowFor = (a, b, iv) => {
+    const side = p => (p[0] - a[0]) * iv[0] + (p[1] - a[1]) * iv[1], N = [-L[1], L[0]], lat = p => p[0] * N[0] + p[1] * N[1];
+    const l0 = Math.min(lat(a), lat(b)) - 1, l1 = Math.max(lat(a), lat(b)) + 1, quads = [];
+    for (let [p, q] of edges) {
+      const sp = side(p), sq = side(q);
+      if (sp <= 0.3 && sq <= 0.3) continue;
+      if (Math.max(lat(p), lat(q)) < l0 || Math.min(lat(p), lat(q)) > l1) continue;
+      if (sp < 0.3 || sq < 0.3) { const k = (0.3 - sp) / (sq - sp), c = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]; if (sp < 0.3) p = c; else q = c; }
+      quads.push([close(sweep(p, q))]);
+    }
+    if (!quads.length) return null;
+    try { return polygonClipping.union(...quads); } catch { return null; }
+  };
+  let floor = null;
+  if (up) {
+    // golvet i hela ritningen: ljuset stannar inne i huset
+    try { floor = polygonClipping.union([close(r.kitchen)], ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => [close(a.poly)])); } catch { floor = [[close(r.kitchen)]]; }
+  }
   for (const o of lightOpenings()) {
     if (!up || off.has(o.id)) continue;
     const {rect: w, iv} = o;
     if (L[0] * iv[0] + L[1] * iv[1] < 0.02) continue; // solen står på fel sida om öppningen
     const vert = iv[0] !== 0;
-    // öppningens insida: linjen mot köket
+    // öppningens insida: linjen in mot rummet
     const fx = iv[0] < 0 ? w.x : w.x + w.w, fy = iv[1] < 0 ? w.y : w.y + w.h;
     const a = vert ? [fx, w.y] : [w.x, fy], b = vert ? [fx, w.y + w.h] : [w.x + w.w, fy];
-    const t = Math.tan(S.alt), ds = Math.min(3000, o.sill / t), dh = Math.min(3000, o.head / t);
+    const t = Math.tan(S.alt), ds = Math.min(FAR, o.sill / t);
+    // ljusfläcken på golvet går från bröstningens skugga till överkantens, och tonas ut till noll längst bort
+    const dh = Math.min(FAR, o.head / t, ds + 420);
+    if (dh - ds < 1) continue;
     const q = [[a[0] + L[0] * ds, a[1] + L[1] * ds], [b[0] + L[0] * ds, b[1] + L[1] * ds], [b[0] + L[0] * dh, b[1] + L[1] * dh], [a[0] + L[0] * dh, a[1] + L[1] * dh]];
+    let lit = [[close(q)]];
+    try {
+      if (floor) lit = polygonClipping.intersection(lit, floor);
+      const shadow = lit.length ? shadowFor(a, b, iv) : null;
+      if (shadow) lit = polygonClipping.difference(lit, shadow);
+    } catch { /* rita strålen utan skuggor */ }
+    if (!lit.length) continue;
     const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    beams.push({o, pts: q.map(p => p.map(v => v.toFixed(1)).join(',')).join(' '), g0: [m[0] + L[0] * ds, m[1] + L[1] * ds], g1: [m[0] + L[0] * dh, m[1] + L[1] * dh]});
+    const d = lit.map(poly => poly.map(ring => 'M' + ring.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z').join('')).join('');
+    beams.push({o, d, g0: [m[0] + L[0] * ds, m[1] + L[1] * ds], g1: [m[0] + L[0] * dh, m[1] + L[1] * dh]});
   }
   const n = beams.filter(x => x.o.kind === 'window').length, no = beams.length - n;
   $('sun-read').textContent = !up ? `Solen är nere · ${pl.city || 'egen plats'}` : `Sol från ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° · ${n ? `in genom ${n} fönster${no ? ` och ${no} öppning${no > 1 ? 'ar' : ''}` : ''}` : (no ? `in genom ${no} öppning${no > 1 ? 'ar' : ''}` : 'inte in genom något fönster just nu')}`;
   const poly = P => `<polygon points="${P.map(p => p.join(',')).join(' ')}"/>`;
   const floorClip = [r.kitchen, ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => a.poly)].map(poly).join('');
-  // varje stråle: ljusast närmast öppningen, svagare längre in
-  const grads = beams.map((x, i) => `<linearGradient id="sg${i}" gradientUnits="userSpaceOnUse" x1="${x.g0[0].toFixed(1)}" y1="${x.g0[1].toFixed(1)}" x2="${x.g1[0].toFixed(1)}" y2="${x.g1[1].toFixed(1)}"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></linearGradient>
-      <linearGradient id="sw${i}" gradientUnits="userSpaceOnUse" x1="${x.g0[0].toFixed(1)}" y1="${x.g0[1].toFixed(1)}" x2="${x.g1[0].toFixed(1)}" y2="${x.g1[1].toFixed(1)}"><stop offset="0" stop-color="#ffd98a" stop-opacity=".75"/><stop offset="1" stop-color="#ffd98a" stop-opacity=".12"/></linearGradient>`).join('');
-  const shapes = (fill) => beams.map((x, i) => `<g clip-path="url(#${x.o.kitchen ? 'sunk' : 'sunf'})"><polygon points="${x.pts}" fill="url(#${fill}${i})"/></g>`).join('');
+  // varje stråle: ljusast närmast öppningen, och borta längst bort
+  const grad = (id, color, o0) => (x, i) => `<linearGradient id="${id}${i}" gradientUnits="userSpaceOnUse" x1="${x.g0[0].toFixed(1)}" y1="${x.g0[1].toFixed(1)}" x2="${x.g1[0].toFixed(1)}" y2="${x.g1[1].toFixed(1)}"><stop offset="0" stop-color="${color}" stop-opacity="${o0}"/><stop offset=".45" stop-color="${color}" stop-opacity="${o0 * 0.55}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient>`;
+  const grads = beams.map(grad('sg', '#000', 1)).join('') + beams.map(grad('sw', '#ffd98a', 0.75)).join('');
+  const shapes = (fill) => beams.map((x, i) => `<path d="${x.d}" fill-rule="evenodd" fill="url(#${fill}${i})"/>`).join('');
   const dark = up ? 0.5 : 0.62;
   g.innerHTML = `<defs>
-      <clipPath id="sunf">${floorClip}</clipPath><clipPath id="sunk">${poly(r.kitchen)}</clipPath>
+      <clipPath id="sunf">${floorClip}</clipPath>
       <filter id="sunsoft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
       ${grads}
       <mask id="sunmask" maskUnits="userSpaceOnUse" x="${bx}" y="${by}" width="${bw}" height="${bh}">
@@ -622,6 +694,12 @@ function wirePlan() {
       drag = {type: 'pan', sx: e.clientX, sy: e.clientY, v: {...view}, moved: false};
       return;
     }
+    const hs = e.target.closest('[data-side]'), hc = e.target.closest('[data-corner]');
+    if ((hs || hc) && getItem(sel)) {
+      const it = getItem(sel);
+      drag = hs ? startResize(it, hs.dataset.side) : {type: 'radius', id: it.id, corner: +hc.dataset.corner, before: snapshot(), moved: false};
+      return;
+    }
     const rd = e.target.closest('[data-rdoor]');
     if (rd) { toggleRoomDoor(rd.dataset.rdoor); drag = null; return; }
     const g = e.target.closest('.item');
@@ -636,6 +714,8 @@ function wirePlan() {
   });
   svg.addEventListener('pointermove', e => {
     if (!drag) return;
+    if (drag.type === 'resize') { const [px, py] = toPlan(e); doResize(drag, px, py, e.altKey); return; }
+    if (drag.type === 'radius') { const [px, py] = toPlan(e); doRadius(drag, px, py, e.altKey); return; }
     if (drag.type === 'item') {
       const it = getItem(drag.id), [px, py] = toPlan(e);
       it.x = px + drag.dx; it.y = py + drag.dy; drag.moved = true;
@@ -665,7 +745,9 @@ function wirePlan() {
   svg.addEventListener('pointerup', () => {
     if (!drag) return;
     const d = drag; drag = null;
-    if (d.type === 'item' && d.moved) commit(d.before);
+    if ((d.type === 'resize' || d.type === 'radius') && d.moved) { commit(d.before); renderProps(); }
+    else if (d.type === 'resize' || d.type === 'radius') renderMarks();
+    else if (d.type === 'item' && d.moved) commit(d.before);
     else if (d.type === 'item' && kindOf(getItem(d.id)) === 'door') toggleDoorItem(d.id);
     else if (d.type === 'edge') {
       if (d.moved) {
@@ -689,6 +771,60 @@ function wirePlan() {
   new ResizeObserver(() => { if (svg.clientWidth) { const r = svg.clientWidth / svg.clientHeight; setView({...view, h: view.w / r}); } }).observe(svg);
   svg.addEventListener('dragover', e => e.preventDefault());
   svg.addEventListener('drop', e => { e.preventDefault(); const key = e.dataTransfer.getData('text/kp'); if (CAT[key]) addItem(key, toPlan(e)); });
+}
+
+// ---------- Storlek och hörn genom att dra i planen ----------
+function startResize(it, side) {
+  const [sx, sy] = SIDES[side], horiz = !!sx, {ux, uy} = axes(it);
+  const axis = horiz ? [ux[0] * sx, ux[1] * sx] : [uy[0] * sy, uy[1] * sy], perp = horiz ? uy : ux;
+  // den motsatta kanten ligger still
+  const anchor = horiz ? toWorld(it, -sx * W(it) / 2, 0) : toWorld(it, 0, -sy * D(it) / 2);
+  return {type: 'resize', id: it.id, side, horiz, axis, perp, anchor, half: (horiz ? D(it) : W(it)) / 2, before: snapshot(), moved: false,
+    kids: isRun(it) ? V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it) : []};
+}
+function doResize(dr, px, py, free) {
+  const it = getItem(dr.id); if (!it) return;
+  const {axis, perp, anchor} = dr, dot = (p, v) => (p[0] - anchor[0]) * v[0] + (p[1] - anchor[1]) * v[1];
+  let size = dot([px, py], axis);
+  snapGuides.length = 0;
+  if (!free) {
+    // fäst kanten mot fönsterkanter, väggar och andra objekt som ligger i närheten
+    let best = null;
+    const TH = Math.max(3, 9 * pxCm());
+    for (const q of snapPoints(V.items, it)) {
+      if (dr.kids.some(o => footprint(o).some(c => c[0] === q[0] && c[1] === q[1]))) continue;
+      const along = dot(q, axis), across = dot(q, perp);
+      if (Math.abs(across) > dr.half + 90 || along < 10) continue;
+      const dd = Math.abs(along - size);
+      if (dd < TH && (!best || dd < best.dd)) best = {dd, along, across, q};
+    }
+    if (best) {
+      size = best.along;
+      const c = Math.max(-dr.half, Math.min(dr.half, best.across));
+      snapGuides.push([best.q, [anchor[0] + axis[0] * size + perp[0] * c, anchor[1] + axis[1] * size + perp[1] * c]]);
+    } else size = Math.round(size);
+  }
+  size = Math.max(10, Math.min(600, Math.round(size * 10) / 10));
+  const key = dr.horiz ? 'w' : 'd';
+  if (size === (dr.horiz ? W(it) : D(it)) && dr.moved) return;
+  it[key] = size;
+  [it.x, it.y] = [anchor[0] + axis[0] * size / 2, anchor[1] + axis[1] * size / 2];
+  dr.moved = true;
+  checks = runChecks(V); renderItems(); renderMarks(); renderProps();
+}
+function doRadius(dr, px, py, one) {
+  const it = getItem(dr.id); if (!it) return;
+  const [lx, ly] = toLocal(it, px, py), sx = dr.corner === 1 || dr.corner === 2 ? 1 : -1, sy = dr.corner >= 2 ? 1 : -1;
+  const m = Math.min(W(it), D(it)) / 2;
+  // hur långt in från hörnet pekaren är, längs diagonalen
+  let r = ((W(it) / 2 - sx * lx) + (D(it) / 2 - sy * ly)) / 2;
+  r = Math.max(0, Math.min(m, r));
+  if (r < 10 * pxCm()) r = 0; else if (m - r < 5 * pxCm()) r = 999; else r = Math.round(r);
+  const cur = radiiOf(it);
+  if (one || dr.one) { dr.one = true; const a = Array.isArray(it.r) ? [...it.r] : cur.slice(); a[dr.corner] = r; it.r = a.every(v => v === a[0]) ? a[0] : a; }
+  else it.r = r;
+  dr.moved = true;
+  renderItems(); renderMarks(); renderProps();
 }
 
 // ---------- Dörrar: klicka för att öppna och stänga ----------
@@ -719,7 +855,7 @@ function addItem(key, at) {
 function setProp(id, patch) {
   const it = getItem(id); if (!it) return;
   const before = snapshot(); Object.assign(it, patch);
-  if (patch.w !== undefined || patch.d !== undefined) snapItem(it, V.items, false);
+  if ((patch.w !== undefined || patch.d !== undefined) && defOf(it).snap === 'wall') snapItem(it, V.items, false);
   commit(before);
 }
 function rotateSel(delta) {
@@ -781,8 +917,15 @@ function renderProps() {
   if (def.info) h += `<p class="info">${esc(def.info)}</p>`;
   if (!def.fixed) {
     h += `<label>${def.free ? 'Längd' : 'Bredd'} (cm)<span class="row"><select id="p-wsel">${opt([...new Set([...widths, W(it)])].sort((a, b) => a - b), W(it))}</select>${def.custom || !widths.includes(W(it)) ? `<input id="p-w" type="number" min="5" max="600" step="${def.free ? 1 : 0.5}" value="${W(it)}" aria-label="Längd i cm">` : ''}</span></label>`;
-    if (def.depths) h += `<label>Djup (cm)<select id="p-d">${opt([...new Set([...def.depths, D(it)])].sort((a, b) => a - b), D(it))}</select></label>`;
-    if (def.round) h += ``;
+    if (def.depths) h += `<label>Djup (cm)<span class="row"><select id="p-d">${opt([...new Set([...def.depths, D(it)])].sort((a, b) => a - b), D(it))}</select>${def.custom || def.free ? `<input id="p-dn" type="number" min="10" max="600" step="0.5" value="${D(it)}" aria-label="Djup i cm">` : ''}</span></label>`;
+  }
+  if (def.kind === 'table') {
+    const r4 = radiiOf(it), m = Math.min(W(it), D(it)) / 2, all = r4.every(v => Math.abs(v - r4[0]) < 0.05);
+    const shape = all && r4[0] === 0 ? 'sq' : all && r4[0] >= m - 0.05 ? 'round' : !all && r4[0] === 0 && r4[1] === 0 && r4[2] >= m - 0.05 && r4[3] >= m - 0.05 ? 'half' : all ? 'soft' : '';
+    h += `<label>Form</label><div class="seg shapes">${[['sq', 'Fyrkantigt'], ['soft', 'Rundade hörn'], ['half', 'Halvrunt'], ['round', W(it) === D(it) ? 'Runt' : 'Ovalt']].map(([k, n]) => `<button class="z-tool${shape === k ? ' on' : ''}" data-shape="${k}">${n}</button>`).join('')}</div>`;
+    h += `<label>Hörnradie (cm)<span class="row"><input id="p-r" type="number" min="0" max="${Math.floor(m)}" step="1" value="${all ? Math.round(r4[0]) : ''}" placeholder="olika"><label class="check inline"><input type="checkbox" id="p-rsep"${all && !ui.rsep ? '' : ' checked'}> Olika hörn</label></span></label>`;
+    if (!all || ui.rsep) h += `<div class="radii">${['Bak vänster', 'Bak höger', 'Fram vänster', 'Fram höger'].map((n, j) => { const i = [0, 1, 3, 2][j]; return `<label>${n}<input type="number" min="0" max="${Math.floor(m)}" step="1" data-ri="${i}" value="${Math.round(r4[i])}"></label>`; }).join('')}</div>`;
+    h += `<p class="hint">Dra i kanterna för storleken och i prickarna i hörnen för rundningen. Håll <kbd>Alt</kbd> för ett hörn i taget.</p>`;
   }
   if (['base'].includes(def.kind) && !['dm','oven'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (['base','tall','wall','island','bench'].includes(def.kind)) h += `<label>Färg<select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
@@ -795,6 +938,14 @@ function renderProps() {
   on('p-wsel', 'change', e => setProp(it.id, {w: +e.target.value}));
   on('p-w', 'change', e => setProp(it.id, {w: Math.max(5, +e.target.value || W(it))}));
   on('p-d', 'change', e => setProp(it.id, {d: +e.target.value}));
+  on('p-dn', 'change', e => setProp(it.id, {d: Math.max(10, +e.target.value || D(it))}));
+  on('p-r', 'change', e => { ui.rsep = false; setProp(it.id, {r: Math.max(0, +e.target.value || 0)}); });
+  on('p-rsep', 'change', e => { ui.rsep = e.target.checked; if (!ui.rsep) setProp(it.id, {r: Math.round(radiiOf(it)[0])}); else renderProps(); });
+  box.querySelectorAll('[data-ri]').forEach(el => el.addEventListener('change', () => { const a = radiiOf(it).map(Math.round); a[+el.dataset.ri] = Math.max(0, +el.value || 0); setProp(it.id, {r: a}); }));
+  box.querySelectorAll('[data-shape]').forEach(el => el.addEventListener('click', () => {
+    ui.rsep = false;
+    setProp(it.id, {r: {sq: 0, soft: 8, half: [0, 0, 999, 999], round: 999}[el.dataset.shape]});
+  }));
   on('p-front', 'change', e => setProp(it.id, {front: e.target.value}));
   on('p-open', 'change', e => setProp(it.id, {open: e.target.checked}));
   on('p-color', 'change', e => setProp(it.id, {color: e.target.value || undefined}));
