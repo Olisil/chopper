@@ -7,7 +7,7 @@ import { STYLE_OPTIONS } from './catalog.js';
 import polygonClipping from 'polygon-clipping';
 import { R, pointInPoly } from './room.js';
 import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
-import { V, $, toast, selectItem, sunState, selId, selList, edit3D } from './app.js';
+import { V, $, toast, selectItem, sunState, selId, selList, edit3D, arrowCursor } from './app.js';
 
 export async function import3D() {
   let PT;
@@ -723,6 +723,11 @@ export async function import3D() {
       else box(roomG, w * M, (b.h || 120) * M, h * M, wallMat(), (x + w / 2) * M, (b.h || 120) * M / 2, (y + h / 2) * M);
     }
     ceiling = new THREE.Mesh(new THREE.PlaneGeometry(bw * M, bh * M), M_.white()); ceiling.rotation.x = Math.PI / 2; ceiling.position.set((bx + bw / 2) * M, Hm, (by + bh / 2) * M); roomG.add(ceiling);
+    // Taket skuggar alltid, även när det är dolt för kameran (översikten): en osynlig platta ovanpå
+    // väggarna som bara finns i skuggberäkningen, så att solen bara kommer in genom fönster och öppningar.
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(bw * M + 0.4, 0.12, bh * M + 0.4), mat('roofShadow', () => new THREE.MeshBasicMaterial({colorWrite: false, depthWrite: false})));
+    roof.position.set((bx + bw / 2) * M, Hm + 0.07, (by + bh / 2) * M); roof.castShadow = true; roof.receiveShadow = false; roof.userData.shadowOnly = true; roomG.add(roof);
+    ceiling.castShadow = true;
     // fönster
     for (const w of ROOM.windows) {
       const sill = (V.sills[w.id] ?? w.sill) * M, head = Math.min(w.head * M, Hm - 0.02), cx = (w.x + w.w / 2) * M, cz = (w.y + w.h / 2) * M, ww = w.w * M, wd = w.h * M;
@@ -800,7 +805,7 @@ export async function import3D() {
   // ----- ljus -----
   let sun, hemi, sky, lamps = [];
   const LIGHTS = {
-    dag: {sky: ['#9ec4ec', '#d8d4cc'], env: 1.0, sun: 3.2, lamps: 0, exp: 1.0},
+    dag: {sky: ['#9ec4ec', '#d8d4cc'], env: 1.0, sun: 4.2, lamps: 0, exp: 1.0},
     mulet: {sky: ['#d8dde2', '#bdbab3'], env: 1.6, sun: 0, lamps: 0, exp: 1.15},
     kvall: {sky: ['#1b2840', '#3a352f'], env: 0.25, sun: 0, lamps: 9, exp: 1.1},
   };
@@ -808,7 +813,9 @@ export async function import3D() {
   function buildLights() {
     lightG.clear(); lamps = [];
     const L = LIGHTS[lightMode];
-    hemi = new THREE.HemisphereLight(L.sky[0], L.sky[1], L.env * 0.6); lightG.add(hemi);
+    // Himmelsljuset och omgivningen skuggas inte av taket, så de hålls lägre än solen: annars ser
+    // köket lika ljust ut inne som ute och taket verkar inte skugga.
+    hemi = new THREE.HemisphereLight(L.sky[0], L.sky[1], L.env * 0.42); lightG.add(hemi);
     sun = new THREE.DirectionalLight('#fff3df', L.sun);
     const [kx, ky, kw, kh] = kitchenBox(), CX = (kx + kw / 2) * M, CZ = (ky + kh / 2) * M, ext = Math.max(kw, kh) * M / 2 + 2;
     sun.position.set(CX - 3, 6, CZ + 8); sun.target.position.set(CX, 0, CZ); sun.castShadow = true;
@@ -827,7 +834,7 @@ export async function import3D() {
     if (!sky) { sky = null; }
     renderer.toneMappingExposure = L.exp * expo;
     scene.background = new THREE.Color(L.sky[0]);
-    scene.environment = roomEnv; scene.environmentIntensity = L.env * 0.5;
+    scene.environment = roomEnv; scene.environmentIntensity = L.env * 0.36;
   }
   let expo = 1;
 
@@ -971,7 +978,7 @@ export async function import3D() {
     const grad = new PT.GradientEquirectTexture(); grad.topColor.set(L.sky[0]); grad.bottomColor.set(L.sky[1]); grad.exponent = 2; grad.update();
     scene.environment = grad; scene.background = grad; scene.environmentIntensity = L.env; scene.backgroundIntensity = 1;
     hemi.visible = false;
-    roomG.traverse(o => { if (o.userData.pane) o.visible = false; }); // fönsterglaset släpper in ljuset direkt
+    roomG.traverse(o => { if (o.userData.pane || o.userData.shadowOnly) o.visible = false; }); // fönsterglaset släpper in ljuset direkt; skuggtaket finns bara för den vanliga vyn
     for (const l of lamps) l.intensity = L.lamps * 1.6;
     $('v3-status').textContent = 'Bygger scenen…';
     await new Promise(r => setTimeout(r, 50));
@@ -982,7 +989,7 @@ export async function import3D() {
   function stopPT() {
     ptOn = false; document.body.classList.remove('pt');
     if (pt) pt.pausePathTracing = true;
-    roomG.traverse(o => { if (o.userData.pane) o.visible = true; });
+    roomG.traverse(o => { if (o.userData.pane || o.userData.shadowOnly) o.visible = true; });
     buildLights(); $('v3-status').textContent = '';
   }
   $('pt-go').addEventListener('click', () => ptOn ? stopPT() : startPT());
@@ -1023,7 +1030,9 @@ export async function import3D() {
     for (const side of edit3D.sides(it)) {
       const [sx, sy] = {l: [-1, 0], r: [1, 0], b: [0, -1], f: [0, 1]}[side];
       const [px, py] = toWorld(it, sx * W(it) / 2, sy * D(it) / 2);
-      const m = new THREE.Mesh(hdlGeo, hdlMat); m.position.set(px * M, top, py * M); m.renderOrder = 11; m.userData.side = side; selG.add(m);
+      const m = new THREE.Mesh(hdlGeo, hdlMat); m.position.set(px * M, top, py * M); m.renderOrder = 11; m.userData.side = side;
+      const [ax, ay] = toWorld(it, sx * W(it) / 2 + sx * 10, sy * D(it) / 2 + sy * 10); m.userData.axis = new THREE.Vector3((ax - px) * M, 0, (ay - py) * M).normalize();
+      selG.add(m);
     }
   }
   function rebuildItem(id) {
@@ -1054,7 +1063,22 @@ export async function import3D() {
       if (p) { act.move = edit3D.moveStart(hid, p[0], p[1]); act.h = Z0(hitIt) * M; act.id = hid; controls.enabled = false; }
     }
   }, {capture: true});
+  // en dubbelpil i 3D längs den riktning kulan ändrar storleken, och en pekare i samma vinkel på skärmen
+  const arrow3 = (() => {
+    const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({color: '#1f5fa8', depthTest: false, transparent: true});
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.22, 10), m); shaft.rotation.z = Math.PI / 2; g.add(shaft);
+    for (const s of [-1, 1]) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.06, 16), m); c.rotation.z = -s * Math.PI / 2; c.position.x = s * 0.13; g.add(c); }
+    g.traverse(o => { o.renderOrder = 12; }); g.visible = false; scene.add(g); return g;
+  })();
+  function showArrow(h) {
+    if (!h) { arrow3.visible = false; renderer.domElement.style.cursor = ''; return; }
+    const ax = h.userData.axis; arrow3.position.copy(h.position); arrow3.position.y += 0.06;
+    arrow3.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), ax); arrow3.visible = true;
+    const a = h.position.clone().project(camera), b = h.position.clone().add(ax.clone().multiplyScalar(0.3)).project(camera);
+    renderer.domElement.style.cursor = arrowCursor(Math.atan2(-(b.y - a.y), b.x - a.x) * 180 / Math.PI);
+  }
   renderer.domElement.addEventListener('pointermove', e => {
+    if (!act && !ptOn) { pick(e); const hh = ray.intersectObjects(selG.children.filter(o => o.userData.side), false)[0]; showArrow(hh?.object); }
     if (!act || (!act.move && !act.resize)) return;
     if (!act.moved && Math.hypot(e.clientX - act.x, e.clientY - act.y) < 4) return;
     act.moved = true;

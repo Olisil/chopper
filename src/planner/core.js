@@ -251,7 +251,7 @@ export function landing(inset, items, runs) {
 // ---------- Kontroller ----------
 export function runChecks(V) {
   const items = V.items, out = [], marks = [];
-  const add = (sev, title, text, ids = [], mark) => { out.push({sev, title, text, ids}); if (mark) marks.push({...mark, sev}); };
+  const add = (sev, title, text, ids = [], mark) => { out.push({sev, title, text, ids, mark: mark ? {...mark, sev} : null}); if (mark) marks.push({...mark, sev}); };
   const runs = runsOf(items);
   // 1 Kollisioner
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {

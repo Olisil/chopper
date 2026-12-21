@@ -267,3 +267,23 @@ input[type=color] { width: 40px; height: 30px; padding: 0; border: 1px solid var
 .gpu.warn::before { background: #d99a1e; }
 .gpu.bad::before { background: #d64545; }
 .gpu:empty { display: none; }
+.hdl-rot { fill: transparent; stroke: none; pointer-events: all; }
+.rotlabel rect { fill: #111; }
+.rotlabel text { fill: #fff; font-weight: 600; font-family: Inter, system-ui, sans-serif; }
+
+/* Ctrl-dra i sifferfälten */
+body.scrub-ready #props input[type=number], body.scrubbing, body.scrubbing * { cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2724%27%20height%3D%2724%27%20viewBox%3D%270%200%2024%2024%27%3E%3Cpath%20d%3D%27M12%202%20L17%207%20L14%207%20L14%2017%20L17%2017%20L12%2022%20L7%2017%20L10%2017%20L10%207%20L7%207%20Z%27%20fill%3D%27black%27%20stroke%3D%27white%27%20stroke-width%3D%271.6%27%20stroke-linejoin%3D%27round%27/%3E%3C/svg%3E") 12 12, ns-resize !important; }
+body.scrubbing { user-select: none; }
+
+/* kontrollen som klickats: tydlig, pulserande markering */
+.focusmark { fill: rgba(229, 72, 77, .14); stroke: #e5484d; stroke-width: 3; vector-effect: non-scaling-stroke; stroke-dasharray: 8 4; animation: focusdash .8s linear infinite, focuspulse 1.6s ease-in-out infinite; }
+.focusmark.warn { fill: rgba(217, 154, 30, .16); stroke: #d99a1e; }
+.focusmark.info { fill: rgba(31, 95, 168, .12); stroke: #1f5fa8; }
+.focusline { stroke: #e5484d; stroke-width: 4; vector-effect: non-scaling-stroke; stroke-linecap: round; animation: focuspulse 1.6s ease-in-out infinite; }
+.focusline.warn { stroke: #d99a1e; } .focusline.info { stroke: #1f5fa8; }
+.focustag rect { fill: #e5484d; } .focustag.warn rect { fill: #d99a1e; } .focustag.info rect { fill: #1f5fa8; }
+.focustag text { fill: #fff; font-weight: 600; font-family: Inter, system-ui, sans-serif; }
+@keyframes focusdash { to { stroke-dashoffset: -24; } }
+@keyframes focuspulse { 50% { opacity: .55; } }
+#chk-list li { cursor: pointer; }
+#chk-list li.on { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 6px; }

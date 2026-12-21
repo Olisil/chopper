@@ -60,7 +60,9 @@ function openProject(p, variantId) {
   fitKitchen();
 }
 function snapshot() { return JSON.stringify({items: V.items, style: V.style, sills: V.sills, measures: V.measures, room: P.room}); }
+let scrub = null; // Ctrl-dra i ett sifferfält: ändringarna blir ett enda ångra-steg när musen släpps
 function commit(before) {
+  if (scrub) { refresh(); return; }
   if (before !== undefined && before !== snapshot()) { undoStack.push(before); if (undoStack.length > 150) undoStack.shift(); redoStack = []; markDirty(); }
   refresh();
 }
@@ -127,6 +129,54 @@ function refresh(full) {
 
 // ---------- 2D-plan ----------
 function setView(b) { view = b; svg.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`); renderHandles(); renderMeasures(); }
+// ---------- Ctrl-dra i sifferfälten under Markerat ----------
+// Håll Ctrl (eller Cmd) över ett sifferfält: pekaren blir en upp/ned-pil, och att dra upp eller ned
+// ändrar värdet direkt. Skift ger tio gånger större steg.
+function wireScrub() {
+  const box = $('props');
+  const ready = on => document.body.classList.toggle('scrub-ready', on);
+  addEventListener('keydown', e => { if (e.key === 'Control' || e.key === 'Meta') ready(true); });
+  addEventListener('keyup', e => { if (e.key === 'Control' || e.key === 'Meta') ready(false); });
+  addEventListener('blur', () => ready(false));
+  box.addEventListener('pointerdown', e => {
+    const el = e.target.closest('input[type=number]');
+    if (!el || !(e.ctrlKey || e.metaKey) || e.button !== 0 || !el.id) return;
+    e.preventDefault();
+    scrub = {id: el.id, y: e.clientY, v0: +el.value || 0, step: +el.step || 1, min: el.min === '' ? -Infinity : +el.min, max: el.max === '' ? Infinity : +el.max, before: snapshot(), last: null};
+    document.body.classList.add('scrubbing');
+  });
+  addEventListener('pointermove', e => {
+    if (!scrub) return;
+    const steps = Math.round((scrub.y - e.clientY) / 4) * (e.shiftKey ? 10 : 1);
+    let v = Math.min(scrub.max, Math.max(scrub.min, scrub.v0 + steps * scrub.step));
+    v = Math.round(v / scrub.step) * scrub.step; v = +v.toFixed(3);
+    if (v === scrub.last) return;
+    scrub.last = v;
+    const el = $(scrub.id); if (!el) return;
+    el.value = v; el.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  addEventListener('pointerup', () => {
+    if (!scrub) return;
+    const before = scrub.before; scrub = null; document.body.classList.remove('scrubbing');
+    commit(before);
+  });
+}
+
+// ---------- Pekare som visar riktningen ----------
+// En dubbelpil i exakt den vinkel som kanten flyttas, och en vridpil vid hörnen. Byggs som SVG-pekare.
+const cursorCache = new Map();
+const svgCursor = (svgBody, hot = 12, fallback = 'pointer') => `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>${svgBody}</svg>`).replace(/'/g, '%27')}") ${hot} ${hot}, ${fallback}`;
+function arrowCursor(deg) {
+  const d = ((Math.round(deg / 5) * 5) % 180 + 180) % 180;
+  if (!cursorCache.has('a' + d)) {
+    const arrow = `<path d='M2 12 L7 7 L7 10 L17 10 L17 7 L22 12 L17 17 L17 14 L7 14 L7 17 Z'/>`;
+    cursorCache.set('a' + d, svgCursor(`<g transform='rotate(${d} 12 12)'><g fill='white' stroke='white' stroke-width='2.4' stroke-linejoin='round'>${arrow}</g><g fill='black'>${arrow}</g></g>`, 12, d < 23 || d > 157 ? 'ew-resize' : d < 68 ? 'nwse-resize' : d < 113 ? 'ns-resize' : 'nesw-resize'));
+  }
+  return cursorCache.get('a' + d);
+}
+const rotateCursor = () => cursorCache.get('rot') || (cursorCache.set('rot', svgCursor(`<path d='M6 15 A7 7 0 1 1 15 18.5' fill='none' stroke='white' stroke-width='4.5' stroke-linecap='round'/><path d='M6 15 A7 7 0 1 1 15 18.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/><path d='M2.5 11.5 L6 17 L10.5 12.5 Z' fill='black' stroke='white' stroke-width='1'/>`, 12, 'grab')), cursorCache.get('rot'));
+export { arrowCursor };
+
 // ---------- Handtag: dra i kanterna och hörnen på det markerade objektet ----------
 const pxCm = () => view.w / Math.max(1, svg.clientWidth); // cm per skärmpixel
 const SIDES = {l: [-1, 0], r: [1, 0], b: [0, -1], f: [0, 1]};
@@ -146,7 +196,11 @@ function renderHandles() {
   for (const side of sidesOf(it)) {
     const [sx, sy] = SIDES[side], along = sx ? d : w, len = Math.min(along * 0.5, 26 * k), th = 6 * k;
     const cx = sx * w / 2, cy = sy * d / 2, horiz = !sx;
-    s += `<rect class="hdl side" data-side="${side}" x="${cx - (horiz ? len / 2 : th / 2)}" y="${cy - (horiz ? th / 2 : len / 2)}" width="${horiz ? len : th}" height="${horiz ? th : len}" rx="${th / 2}" style="cursor:${(horiz ? (rot % 180 ? 'ew' : 'ns') : (rot % 180 ? 'ns' : 'ew'))}-resize"><title>Dra för att ändra ${side === 'l' || side === 'r' ? 'längden' : 'djupet'}</title></rect>`;
+    s += `<rect class="hdl side" data-side="${side}" x="${cx - (horiz ? len / 2 : th / 2)}" y="${cy - (horiz ? th / 2 : len / 2)}" width="${horiz ? len : th}" height="${horiz ? th : len}" rx="${th / 2}" style='cursor:${arrowCursor(rot + (horiz ? 90 : 0))}'><title>Dra för att ändra ${side === 'l' || side === 'r' ? 'längden' : 'djupet'}</title></rect>`;
+  }
+  // vridzoner strax utanför hörnen
+  if (!['hob', 'sink'].includes(kindOf(it))) for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    s += `<circle class="hdl-rot" data-rot="1" cx="${sx * (w / 2 + 9 * k)}" cy="${sy * (d / 2 + 9 * k)}" r="${11 * k}" style='cursor:${rotateCursor()}'><title>Dra för att vrida</title></circle>`;
   }
   if (canRound(it)) {
     const R4 = radiiOf(it), m = Math.min(w, d) / 2;
@@ -291,8 +345,45 @@ function dimSVG(p, q, label, cls) {
   const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
   return `<g class="dim ${cls}"><line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/><line x1="${p[0] - nx}" y1="${p[1] - ny}" x2="${p[0] + nx}" y2="${p[1] + ny}"/><line x1="${q[0] - nx}" y1="${q[1] - ny}" x2="${q[0] + nx}" y2="${q[1] + ny}"/><rect x="${mx - 9}" y="${my - 5}" width="18" height="10" rx="2"/><text x="${mx}" y="${my}" text-anchor="middle" dominant-baseline="central">${esc(label)}</text></g>`;
 }
+let focusCheck = null; // kontrollen som klickades senast: det den gäller lyses upp i planen
+/** Points that show where a check is: its items' corners, its measure line or its window. */
+function checkPoints(c) {
+  const pts = [];
+  for (const id of c.ids) { const it = getItem(id); if (it) pts.push(...footprint(it)); }
+  const m = c.mark;
+  if (m?.type === 'dim') pts.push(m.p, m.q);
+  if (m?.type === 'win') { const w = R.room.windows.find(x => x.id === m.win); if (w) pts.push([w.x, w.y], [w.x + w.w, w.y + w.h]); }
+  return pts;
+}
+/** Pans the plan so that what the check is about is in view (zooms out if it doesn't fit). */
+function revealCheck(c) {
+  const pts = checkPoints(c); if (!pts.length) return;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), pad = 60;
+  const inView = x0 >= view.x && x1 <= view.x + view.w && y0 >= view.y && y1 <= view.y + view.h;
+  if (inView) return;
+  const w = Math.max(view.w, (x1 - x0 + pad * 2)), h = Math.max(view.h, (y1 - y0 + pad * 2)), sc = Math.max(w / view.w, h / view.h);
+  const nw = view.w * sc, nh = view.h * sc;
+  setView({x: (x0 + x1) / 2 - nw / 2, y: (y0 + y1) / 2 - nh / 2, w: nw, h: nh});
+}
 function renderMarks() {
   let s = '';
+  // den valda kontrollen: tjock, pulserande kontur runt det den gäller, och dess mått eller fönster
+  if (focusCheck) {
+    const cur = checks.list.find(c => c.title === focusCheck.title && c.text === focusCheck.text && c.ids.join() === focusCheck.ids.join());
+    if (!cur) focusCheck = null;
+    else {
+      for (const id of cur.ids) { const it = getItem(id); if (it) s += `<polygon class="focusmark ${cur.sev}" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`; }
+      const m = cur.mark;
+      if (m?.type === 'dim') s += `<line class="focusline ${cur.sev}" x1="${m.p[0]}" y1="${m.p[1]}" x2="${m.q[0]}" y2="${m.q[1]}"/>`;
+      if (m?.type === 'win') { const w = R.room.windows.find(x => x.id === m.win); if (w) s += `<rect class="focusmark ${cur.sev}" x="${w.x - 4}" y="${w.y - 4}" width="${w.w + 8}" height="${w.h + 8}"/>`; }
+      const pts = checkPoints(cur);
+      if (pts.length) {
+        const k = pxCm(), x = Math.min(...pts.map(p => p[0])), y = Math.min(...pts.map(p => p[1])), label = cur.title;
+        s += `<g class="focustag ${cur.sev}"><rect x="${x}" y="${y - 22 * k}" width="${(label.length * 6.6 + 14) * k}" height="${17 * k}" rx="${4 * k}"/><text x="${x + 7 * k}" y="${y - 10 * k}" font-size="${11 * k}">${esc(label)}</text></g>`;
+      }
+    }
+  }
   const failing = new Set();
   for (const m of checks.marks) {
     if (m.type === 'dim') s += dimSVG(m.p, m.q, m.label, m.sev);
@@ -314,6 +405,7 @@ function renderMarks() {
     }
     s += `<polygon class="selmark" points="${footprint(it).map(p => p.join(',')).join(' ')}"/>`;
   }
+  if (drag?.type === 'rotate' && drag.at) { const k = pxCm(); s += `<g class="rotlabel"><rect x="${drag.at[0] + 12 * k}" y="${drag.at[1] - 26 * k}" width="${42 * k}" height="${18 * k}" rx="${4 * k}"/><text x="${drag.at[0] + 33 * k}" y="${drag.at[1] - 13 * k}" font-size="${11 * k}" text-anchor="middle">${drag.deg ?? 0}°</text></g>`; }
   if (drag?.type === 'box') { const [a, b] = [drag.a, drag.b]; s += `<rect class="marquee" x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(b[0] - a[0])}" height="${Math.abs(b[1] - a[1])}"/>`; }
   if (drag && ['item', 'resize'].includes(drag.type)) for (const [p, q] of snapGuides) s += `<line class="guide" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`;
   $('g-marks').innerHTML = s;
@@ -771,6 +863,12 @@ function wirePlan() {
       drag = {type: 'measure', a, b: a, before: snapshot()};
       renderMeasures(); return;
     }
+    if (e.target.closest('[data-rot]') && getItem(sel)) {
+      const it = getItem(sel), [px, py] = toPlan(e);
+      const kids = isRun(it) ? V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it).map(o => ({o, x: o.x, y: o.y, rot: o.rot || 0})) : [];
+      drag = {type: 'rotate', id: it.id, c: [it.x, it.y], a0: Math.atan2(py - it.y, px - it.x), r0: it.rot || 0, kids, before: snapshot(), moved: false};
+      return;
+    }
     const hs = e.target.closest('[data-side]'), hc = e.target.closest('[data-corner]');
     if ((hs || hc) && getItem(sel)) {
       const it = getItem(sel);
@@ -795,6 +893,19 @@ function wirePlan() {
   });
   svg.addEventListener('pointermove', e => {
     if (!drag) return;
+    if (drag.type === 'rotate') {
+      const it = getItem(drag.id); if (!it) return;
+      const [px, py] = toPlan(e), a = Math.atan2(py - drag.c[1], px - drag.c[0]);
+      let deg = drag.r0 + (a - drag.a0) * 180 / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15;          // Skift: 15° i taget
+      else if (!e.altKey) { const n = Math.round(deg / 45) * 45; if (Math.abs(deg - n) < 3) deg = n; } // fäst vid 0/45/90…
+      deg = ((Math.round(deg) % 360) + 360) % 360;
+      const dr = (deg - drag.r0) * Math.PI / 180, cs = Math.cos(dr), sn = Math.sin(dr);
+      it.rot = deg; drag.moved = true; drag.deg = deg;
+      for (const k of drag.kids) { const dx = k.x - drag.c[0], dy = k.y - drag.c[1]; k.o.x = drag.c[0] + dx * cs - dy * sn; k.o.y = drag.c[1] + dx * sn + dy * cs; k.o.rot = ((Math.round(k.rot + deg - drag.r0) % 360) + 360) % 360; }
+      drag.at = [px, py];
+      checks = runChecks(V); renderItems(); renderMarks(); renderProps(); return;
+    }
     if (drag.type === 'measure') { const [px, py] = toPlan(e); drag.b = measurePoint(px, py, e.shiftKey ? drag.a : null, e.altKey); renderMeasures(); return; }
     if (drag.type === 'resize') { const [px, py] = toPlan(e); doResize(drag, px, py, e.altKey); return; }
     if (drag.type === 'radius') { const [px, py] = toPlan(e); doRadius(drag, px, py, e.altKey); return; }
@@ -831,6 +942,7 @@ function wirePlan() {
   svg.addEventListener('pointerup', () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.type === 'rotate') { if (d.moved) commit(d.before); else renderMarks(); return; }
     if (d.type === 'measure') {
       if (Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) >= 1) { V.measures.push({a: d.a, b: d.b}); commit(d.before); }
       else renderMeasures();
@@ -1049,7 +1161,7 @@ function onKey(e) {
   else if (k === 'escape' && ui.measure) setMeasure(false);
   else if (k === 'r') rotateSel(e.shiftKey ? -90 : 90);
   else if (k === 'delete' || k === 'backspace') { if (sel) { e.preventDefault(); delSel(); } }
-  else if (k === 'escape') { setSel(null); refresh(); }
+  else if (k === 'escape') { setSel(null); focusCheck = null; refresh(); }
   else if (mod && k === 'a' && mode === '2d') { e.preventDefault(); multi.clear(); for (const o of V.items) multi.add(o.id); sel = V.items[V.items.length - 1]?.id || null; if (multi.size < 2) multi.clear(); refresh(); }
   else if (k.startsWith('arrow') && selIds().length) {
     e.preventDefault(); const st = e.shiftKey ? 10 : 1, before = snapshot();
@@ -1111,7 +1223,7 @@ function renderProps() {
     h += `<label>Står på höjd (cm)<span class="row"><input type="number" id="p-z0" min="0" max="250" step="1" value="${Z0(it)}"></span></label><div class="tool-row"><button class="z-btn z-btn-sm" data-z0="0">Golvet</button><button class="z-btn z-btn-sm" data-z0="90">Bänken</button><button class="z-btn z-btn-sm" data-z0="sill">Fönsterbänken</button></div>`;
   }
   if (def.kind === 'door') h += `<label class="check"><input type="checkbox" id="p-open"${it.open === false ? '' : ' checked'}> Öppen <small class="muted">(eller klicka på dörren)</small></label>`;
-  h += `<label>Vridning<span class="row"><button id="p-rl" class="z-tool" aria-label="Vrid moturs">↺ 90°</button><input id="p-rot" type="number" step="1" value="${Math.round(it.rot || 0)}"><button id="p-rr" class="z-tool" aria-label="Vrid medurs">↻ 90°</button></span></label>`;
+  h += `<label>Vridning (°)<input id="p-rot" type="number" step="1" min="0" max="359" value="${Math.round(it.rot || 0)}" title="Vrid i planen genom att dra strax utanför ett hörn. R vrider 90°."></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
   h += `<div class="row"><button id="p-dup" class="z-tool">Duplicera</button><button id="p-del" class="z-btn z-btn-danger z-btn-sm">Ta bort</button></div>`;
   box.innerHTML = h;
@@ -1149,8 +1261,7 @@ function renderProps() {
     const y = vert ? Math.max(w.y + D(it) / 2, Math.min(w.y + w.h - D(it) / 2, it.y)) : w.y + w.h / 2;
     setProp(it.id, {z0: sill, x: Math.round(x), y: Math.round(y)});
   }));
-  on('p-rot', 'change', e => setProp(it.id, {rot: ((+e.target.value % 360) + 360) % 360}));
-  on('p-rl', 'click', () => rotateSel(-90)); on('p-rr', 'click', () => rotateSel(90));
+  on('p-rot', 'change', e => setProp(it.id, {rot: ((Math.round(+e.target.value || 0) % 360) + 360) % 360}));
   on('p-dup', 'click', dupSel); on('p-del', 'click', delSel);
 }
 function renderChecks() {
@@ -1158,7 +1269,7 @@ function renderChecks() {
   L.forEach(c => n[c.sev] !== undefined && n[c.sev]++);
   $('chk-sum').textContent = n.err || n.warn ? `${n.err} fel · ${n.warn} varningar` : 'Inga fel';
   $('chk-sum').className = 'pill ' + (n.err ? 'err' : n.warn ? 'warn' : 'ok');
-  $('chk-list').innerHTML = L.map((c, i) => `<li class="${c.sev}" data-i="${i}"><b>${esc(c.title)}</b><span>${esc(c.text)}</span></li>`).join('') || '<li class="ok"><b>Allt ser bra ut</b></li>';
+  $('chk-list').innerHTML = L.map((c, i) => `<li class="${c.sev}${focusCheck && focusCheck.title === c.title && focusCheck.text === c.text ? ' on' : ''}" data-i="${i}"><b>${esc(c.title)}</b><span>${esc(c.text)}</span></li>`).join('') || '<li class="ok"><b>Allt ser bra ut</b></li>';
   $('stats').innerHTML = stats(V).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 function renderStylePanel() {
@@ -1392,7 +1503,13 @@ export async function start(root, ctx) {
   $('cat-list').addEventListener('dragstart', e => { const b = e.target.closest('.card'); if (b) e.dataTransfer.setData('text/kp', b.dataset.key); });
   $('chk-list').addEventListener('click', e => {
     const li = e.target.closest('li'); if (!li) return;
-    const c = checks.list[+li.dataset.i]; if (c && c.ids[0]) { setSel(c.ids[0]); if (mode !== '2d') setMode('2d'); refresh(); }
+    const c = checks.list[+li.dataset.i]; if (!c) return;
+    // markera allt som kontrollen gäller, lys upp det och se till att det syns i planen
+    focusCheck = c;
+    if (mode !== '2d') setMode('2d');
+    if (c.ids.length > 1) { multi.clear(); c.ids.forEach(id => multi.add(id)); sel = c.ids[0]; } else if (c.ids[0]) setSel(c.ids[0]);
+    revealCheck(c);
+    refresh();
   });
   $('style').addEventListener('change', e => {
     const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
@@ -1418,6 +1535,7 @@ export async function start(root, ctx) {
   for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setMode(b.dataset.view));
   $('fit').addEventListener('click', fitKitchen);
   $('t-measure').addEventListener('click', () => setMeasure(!ui.measure));
+  wireScrub();
   $('t-mclear').addEventListener('click', () => { const before = snapshot(); V.measures = []; commit(before); });
   $('t-upper').addEventListener('change', e => { ui.showUpper = e.target.checked; renderItems(); });
   $('t-tri').addEventListener('change', e => { ui.showTri = e.target.checked; renderMarks(); });
