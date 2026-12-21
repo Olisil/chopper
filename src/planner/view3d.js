@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib as RectLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { STYLE_OPTIONS } from './catalog.js';
+import { resolveFront, handleOf, worktopOf } from './fronts.js';
 import polygonClipping from 'polygon-clipping';
 import { R, pointInPoly } from './room.js';
 import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
@@ -41,9 +42,9 @@ export async function import3D() {
   let rnd = 1;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
   function woodTex(kind) {
-    const base = kind === 'walnut' ? [96, 66, 46] : [196, 160, 118];
+    const base = {walnut: [96, 66, 46], ash: [214, 192, 156], ashwhite: [228, 218, 198], oakdark: [118, 86, 58], oakwhite: [220, 204, 176], oakraw: [206, 188, 158], oakblack: [52, 45, 40]}[kind] || [196, 160, 118];
     return canvasTex('wood' + kind, 512, (g, s) => {
-      rnd = kind === 'walnut' ? 7 : 3;
+      rnd = kind === 'walnut' ? 7 : kind.length + 3;
       g.fillStyle = `rgb(${base})`; g.fillRect(0, 0, s, s);
       for (let i = 0; i < 260; i++) {
         const x = rand() * s, a = 0.04 + rand() * 0.1, wv = 1 + rand() * 3, dk = rand() < 0.5;
@@ -166,22 +167,30 @@ export async function import3D() {
   };
   // luckornas färg: en ur listan, en egen färg (för hela köket eller ett skåp), med matt, halvmatt eller blank yta
   const FINISH = {matt: 0.78, halvmatt: 0.42, blank: 0.12};
-  function frontSpec(it) {
-    const k = it.color || V.style.front;
-    if (k && k.startsWith('#')) return k;
-    if (k === 'egen') return V.style.frontColor || '#D9CFA6';
-    return optVal('front', k);
-  }
+  // tillverkarens lucka, färg och yta för just det här objektet (eller köket som helhet)
+  const frontSpec = it => resolveFront(it, V.style).spec;
   function frontMat(it) {
-    const spec = frontSpec(it), fin = V.style.finish || 'matt';
+    const r = resolveFront(it, V.style), spec = r.spec, fin = r.finish;
+    if (spec === 'steel') return M_.steel();
     if (!spec.startsWith('#')) return surface(spec, 0.45);
     if (fin === 'blank') return mat('fb' + spec, () => new THREE.MeshPhysicalMaterial({color: spec, roughness: 0.14, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04}));
     return surface(spec, FINISH[fin] ?? 0.78);
   }
   // en lucka eller lådfront i vald stil: slät, shaker (ram med nedsänkt spegel), smal shaker, spegeldörr eller spårad
   function frontPanel(par, it, w, h, t, x, y, zc) {
-    const m = frontMat(it), st = V.style.frontstyle || 'slat';
+    const m = frontMat(it), st = resolveFront(it, V.style).style || 'slat';
     if (st === 'slat' || w < 0.12 || h < 0.09) return box(par, w, h, t, m, x, y, zc);
+    // fräsningar i en slät front: plankor, en linje runt om, rutmönster eller gyllene snittet
+    if (['plank', 'linje', 'rutor', 'golden'].includes(st)) {
+      box(par, w, h, t, m, x, y, zc);
+      const base = frontSpec(it), gm = base.startsWith('#') ? mat('groove' + base, () => std(new THREE.Color(base).multiplyScalar(0.7), 0.85)) : mat('grooveDark', () => std('#00000055', 0.8, 0, {transparent: true, opacity: 0.25}));
+      const z = zc + t / 2 + 0.0006, gv = (xx, hh, yy = y) => box(par, 0.004, hh, 0.002, gm, xx, yy, z), gh = (yy, ww, xx = x) => box(par, ww, 0.004, 0.002, gm, xx, yy, z);
+      if (st === 'plank') { const n = Math.max(2, Math.round(w / 0.1)); for (let i = 1; i < n; i++) gv(x - w / 2 + w * i / n, h - 0.002); }
+      else if (st === 'linje') { const i = Math.min(0.05, w * 0.12, h * 0.15), iw = w - 2 * i, ih = h - 2 * i; gh(y + ih / 2, iw); gh(y - ih / 2, iw); gv(x - iw / 2, ih); gv(x + iw / 2, ih); }
+      else if (st === 'rutor') { const nx = Math.max(1, Math.round(w / 0.2)), ny = Math.max(1, Math.round(h / 0.2)); for (let i = 1; i < nx; i++) gv(x - w / 2 + w * i / nx, h - 0.002); for (let j = 1; j < ny; j++) gh(y - h / 2 + h * j / ny, w - 0.002); }
+      else { const gx = x - w / 2 + w * 0.382, gy = y - h / 2 + h * 0.618; gv(gx, h - 0.002); gh(gy, w * 0.618 - 0.002, gx + w * 0.309); }
+      return;
+    }
     if (st === 'spar') {
       box(par, w, h, t, m, x, y, zc);
       const base = frontSpec(it), gm = base.startsWith('#') ? mat('groove' + base, () => std(new THREE.Color(base).multiplyScalar(0.72), 0.8)) : mat('grooveDark', () => std('#00000055', 0.8, 0, {transparent: true, opacity: 0.25}));
@@ -224,7 +233,7 @@ export async function import3D() {
   // ----- fronter och handtag -----
   let knobGeo = null;
   function handle(g, x, y, z, vertical, len = 0.16) {
-    const hs = V.style.handle;
+    const hs = handleOf(curItem, V.style);
     if (hs === 'inget') return;
     // grepplisten håller sig inom fronten: lika lång som handtaget hade varit
     if (hs === 'greppl') { box(g, vertical ? 0.012 : Math.max(0.1, Math.min(len * 2, 0.6)), vertical ? Math.min(0.25, len) : 0.012, 0.004, M_.blackmetal(), x, y, z + 0.002); return; }
@@ -243,7 +252,7 @@ export async function import3D() {
   // Varje lucka sitter i en egen grupp med gångjärnet i origo; öppet/stängt sparas per objekt och
   // lucknummer under sessionen, och animeras i ritloopen.
   const openFronts = new Set(), fronts = [];
-  let curId = null, fi = 0;
+  let curId = null, curItem = null, fi = 0;
   const hingeOf = (it, dflt) => (it.hinge === 'l' || it.hinge === 'r') ? it.hinge : dflt;
   function frontPivot(g, type, hinge, pos, reach = 0.4) {
     const p = new THREE.Group(); p.position.set(...pos);
@@ -257,6 +266,7 @@ export async function import3D() {
     const f = p.userData.front, t = p.userData.t, e = t * t * (3 - 2 * t);
     if (f.type === 'door') p.rotation.y = (f.hinge === 'l' ? -1 : 1) * e * 1.75;
     else if (f.type === 'flap') p.rotation.x = e * 1.45;
+    else if (f.type === 'lift') p.rotation.x = -e * 1.4;
     else p.position.z = f.base[2] + e * f.reach;
   }
   function door(g, it, x, y, w, h, z, hinge = 'l', handleAt = 'side') {
@@ -333,7 +343,7 @@ export async function import3D() {
     for (let i = 0; i < n; i++) door(g, it, -w / 2 + cw * (i + 0.5), y, cw, h, z, i % 2 ? 'r' : 'l', handleAt);
   }
   function worktop(g, w, d, y = 0.885, depthOver = 0.01, rr = null) {
-    const spec = optVal('worktop', V.style.worktop), mt = surface(spec, spec.startsWith('#') ? 0.22 : 0.5);
+    const spec = optVal('worktop', worktopOf(curItem, V.style)), mt = surface(spec, spec.startsWith('#') ? 0.22 : 0.5);
     if (rr && rr.some(v => v > 0.001)) slab(g, w, d + depthOver, rr, y - 0.015, 0.03, mt, depthOver / 2);
     else box(g, w, 0.03, d + depthOver, mt, 0, y, depthOver / 2);
   }
@@ -477,14 +487,20 @@ export async function import3D() {
   function buildItem(it) {
     const def = defOf(it), w = W(it) * M, d = D(it) * M, h = H(it) * M, k = def.kind;
     const g = new THREE.Group(); g.userData.id = it.id;
-    curId = it.id; fi = 0;
+    curId = it.id; curItem = it; fi = 0;
     const zf = d / 2 - 0.02; // fronternas bakkant
     if (k === 'base') {
       const f = it.front || def.front;
       box(g, w, 0.1, d - 0.07, M_.plinth(), 0, 0.05, -0.035);
-      carcass(g, w - 0.002, 0.77, d - 0.02, 0.485, -0.01, ['drawers', 'oven', 'dm', 'wineglass', 'winedoor'].includes(f) ? 0 : 1);
+      carcass(g, w - 0.002, 0.77, d - 0.02, 0.485, -0.01, ['drawers', 'oven', 'dm', 'wineglass', 'winedoor', 'pullout'].includes(f) ? 0 : 1);
       const y0 = 0.1, fh = 0.77;
-      if (f === 'drawers') { const hs = [0.2, 0.27, 0.3]; let y = y0 + fh; for (const hh of hs) { drawer(g, it, 0, y - hh / 2, w, hh, zf, d - 0.08); y -= hh; } }
+      if (f === 'drawers') {
+        const cm = {2: [40, 40], 3: [20, 20, 40], 4: [20, 20, 20, 20], 5: [10, 10, 20, 20, 20]}[def.drawers] || [20, 27, 30];
+        const tot = cm.reduce((a, b) => a + b, 0); let y = y0 + fh;
+        for (const c of cm) { const hh = fh * c / tot; drawer(g, it, 0, y - hh / 2, w, hh, zf, d - 0.08); y -= hh; }
+      }
+      else if (f === 'wiredoor') { const hh = fh / 4; drawer(g, it, 0, y0 + fh - hh / 2, w, hh, zf, d - 0.08); door(g, it, 0, y0 + (fh - hh) / 2, w, fh - hh, zf, 'l', 'top'); }
+      else if (f === 'pullout') drawer(g, it, 0, y0 + fh / 2, w, fh, zf, d - 0.08);
       else if (f === 'sink') { box(g, w - 0.003, 0.147, 0.019, frontMat(it), 0, y0 + fh - 0.075, zf + 0.0095); doors(g, it, w, y0 + (fh - 0.15) / 2, fh - 0.15, zf); }
       else if (f === 'dm') {
         // diskmaskinen: luckan fälls ned
@@ -525,6 +541,7 @@ export async function import3D() {
           wineInside(g, w - 0.03, nh - 0.03, d - 0.06, y0 + 0.015, -0.02);
           if (f === 'wineglass') glassDoor(g, it, 0, y0 + nh / 2, w, nh, zf); else door(g, it, 0, y0 + nh / 2, w, nh, zf, 'l', 'upper');
           doors(g, it, w, y0 + nh + (T - nh) / 2, T - nh, zf, 'bottom');
+        } else if (f === 'pullout') { drawer(g, it, 0, y0 + T / 2, w, T, zf, d - 0.08);
         } else if (f === 'fridgefreezer') { doors(g, it, w, y0 + 0.4, 0.8, zf, 'upper'); doors(g, it, w, y0 + 0.8 + (T - 0.8) / 2, T - 0.8, zf, 'bottom'); }
         else if (f === 'appliance') {
           doors(g, it, w, y0 + 0.4, 0.8, zf, 'upper');
@@ -547,6 +564,11 @@ export async function import3D() {
         }
         for (const yy of [0.24, 0.47]) box(g, w - 0.03, 0.016, d - 0.05, M_.glass(), 0, y0 + yy, -0.02);
       } else if (def.front === 'run') runDoors(g, it, w, y0 + h / 2, h, zf, 'bottom');
+      else if (def.front === 'flap') {
+        // luckan fälls uppåt runt överkanten
+        const p = frontPivot(g, 'lift', null, [0, y0 + h, zf]);
+        frontPanel(p, it, w - 0.003, h - 0.003, 0.019, 0, -h / 2, 0.0095); handle(p, 0, -h + 0.05, 0.019, false, Math.min(0.3, w * 0.5));
+      }
       else if (def.front === 'tambour') {
         // jalusi: smala lameller över hela fronten
         const n = Math.max(4, Math.round(h / 0.045));
@@ -591,8 +613,10 @@ export async function import3D() {
       box(g, w - 0.002, 0.77, d - 0.02, M_.carcass(), 0, 0.485, 0);
       const n = Math.max(1, Math.round(w / 0.6)), cw = w / n;
       for (let i = 0; i < n; i++) { const x = -w / 2 + cw * (i + 0.5); let y = 0.87; for (const hh of [0.2, 0.27, 0.3]) { drawer(g, it, x, y - hh / 2, cw, hh, d / 2 - 0.019, Math.min(0.5, d - 0.1)); y -= hh; } }
-      box(g, w, 0.77, 0.019, frontMat(it), 0, 0.485, -d / 2 + 0.0095);
-      for (const s of [-1, 1]) box(g, 0.019, 0.87, d, frontMat(it), s * (w / 2 - 0.0095), 0.435, 0);
+      // baksida och gavlar: samma som luckorna, eller ett eget material (till exempel ekfaner)
+      const sideM = it.sides ? surface(it.sides, 0.5) : frontMat(it);
+      box(g, w, 0.77, 0.019, sideM, 0, 0.485, -d / 2 + 0.0095);
+      for (const s of [-1, 1]) box(g, 0.019, 0.87, d, sideM, s * (w / 2 - 0.0095), 0.435, 0);
       worktop(g, w + 0.02, d, 0.885, 0.02);
     } else if (k === 'tabletop') {
       box(g, w, 0.03, d, surface(optVal('worktop', V.style.worktop) === 'steel' ? 'wood:oak' : optVal('worktop', V.style.worktop), 0.45), 0, 0.735, 0);

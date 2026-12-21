@@ -34,11 +34,14 @@ export const MARKUP = (services) => `
     <button class="z-tool icon" id="redo" title="Gör om (Ctrl+Shift+Z)" aria-label="Gör om">${ICONS.redo}</button>
     <span class="ch-sep" aria-hidden="true"></span>
     <span id="var-note" class="ch-note"></span>
+    <button class="z-chip ch-cost" id="cost" title="Kostnad och inköpslista" aria-expanded="false"></button>
   </div>
+  <div id="buylist" class="buylist" hidden role="dialog" aria-label="Inköpslista"></div>
   <main class="ch-main">
     <aside id="cat" class="ch-panel" aria-label="Katalog">
       <div class="only-plan">
         <input id="cat-q" class="z-input" type="search" placeholder="Sök i katalogen" aria-label="Sök i katalogen">
+        <div id="cat-f" class="cat-f"></div>
         <div id="cat-list"></div>
       </div>
       <div class="only-room" id="roomtools"></div>

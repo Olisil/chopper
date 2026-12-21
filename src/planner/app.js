@@ -3,6 +3,7 @@ import { CATALOG, CAT, STYLE_OPTIONS, DEFAULT_STYLE } from './catalog.js';
 import { R, setRoom, compileRoom, pointInPoly, TEMPLATES, HOLE_TYPES, holeId, edgesOf, cleanFloor, moveEdge, splitEdge, remapHoles, remapThicks, editableFromRaw, areaOf, isSimple, newProject, emptyVariant } from './room.js';
 import { defOf, W, D, Z0, H, kindOf, isFloorItem, isRun, axes, toWorld, toLocal, footprint, rayDist, obstacleSegs, snapItem, hostOf, runChecks, stats, radiiOf, canRound, canResizeW, canResizeD, snapGuides, snapPoints } from './core.js';
 import { MARKUP } from './markup.js';
+import { FRONTS, FRONT, MAKERS, MATERIALS, STYLES, styleGroup, resolveFront, shoppingList, kr } from './fronts.js';
 import polygonClipping from 'polygon-clipping';
 import * as store from '../lib/storage.ts';
 import { peopleDialog } from './people.js';
@@ -121,7 +122,7 @@ export const edit3D = {
 
 function refresh(full) {
   checks = runChecks(V);
-  renderItems(); renderMarks(); renderProps(); renderChecks(); renderTop(); renderEdit(); renderSun(); renderCompass();
+  renderItems(); renderMarks(); renderProps(); renderChecks(); renderTop(); renderEdit(); renderSun(); renderCompass(); renderCost();
   if (full) renderStylePanel();
   if (mode === 'room') renderRoomPanels();
   if (window.K3D) window.K3D.sceneDirty();
@@ -138,10 +139,11 @@ function wireScrub() {
   addEventListener('keydown', e => { if (e.key === 'Control' || e.key === 'Meta') ready(true); });
   addEventListener('keyup', e => { if (e.key === 'Control' || e.key === 'Meta') ready(false); });
   addEventListener('blur', () => ready(false));
-  box.addEventListener('pointerdown', e => {
+  for (const b of [box, $('buylist')]) b.addEventListener('pointerdown', e => {
     const el = e.target.closest('input[type=number]');
     if (!el || !(e.ctrlKey || e.metaKey) || e.button !== 0 || !el.id) return;
     e.preventDefault();
+    if (el.closest('#buylist')) e.stopPropagation();
     scrub = {id: el.id, y: e.clientY, v0: +el.value || 0, step: +el.step || 1, min: el.min === '' ? -Infinity : +el.min, max: el.max === '' ? Infinity : +el.max, before: snapshot(), last: null};
     document.body.classList.add('scrubbing');
   });
@@ -1176,10 +1178,70 @@ function thumb(def) {
   const w = def.w, d = def.d, m = Math.max(w, d) * 1.15;
   return `<svg viewBox="${-m / 2} ${-m / 2} ${m} ${m}" class="th">${itemSVG(it).html.replace(' class="item', ' class="itm')}</svg>`;
 }
-function renderCatalog(q = '') {
+// Katalogen: filtrera på IKEA METOD, fritt mått eller luckor, och på typ; luckorna på tillverkare, material och stil.
+const catF = {brand: 'alla', type: '', maker: '', material: '', style: '', sort: ''};
+const TYPES = [['', 'Alla typer'], ['bänk', 'Bänkskåp och bänkar'], ['vägg', 'Väggskåp'], ['hög', 'Högskåp'], ['vitvaror', 'Vitvaror'], ['öar', 'Öar, bord och stolar'], ['apparat', 'Apparater på bänken'], ['växt', 'Växter'], ['rum', 'Rum']];
+const typeOf = c => /bänk/i.test(c.cat) ? 'bänk' : /vägg/i.test(c.cat) ? 'vägg' : /hög/i.test(c.cat) ? 'hög' : c.cat === 'Vitvaror' ? 'vitvaror' : /öar/i.test(c.cat) ? 'öar' : /apparat/i.test(c.cat) ? 'apparat' : /växt/i.test(c.cat) ? 'växt' : 'rum';
+const priceHelpers = () => ({defOf, W, D, H, kindOf});
+const cardPrice = c => {
+  if (!['base', 'wall', 'tall', 'island'].includes(c.kind) || ['winefree', 'freefridge'].includes(c.front)) return '';
+  try { const it = {key: c.key, x: 0, y: 0, rot: 0}; const L = shoppingList({items: [it], style: {...V.style, prices: {}}}, priceHelpers()); return L.total ? 'ca ' + kr(L.total - L.lines.filter(l => l.sec === 'Bänkskiva').reduce((s, l) => s + (l.sum || 0), 0)) : ''; } catch { return ''; }
+};
+function renderCatalog(q = $('cat-q')?.value || '') {
+  const chip = (k, v, n) => `<button class="z-tool${catF[k] === v ? ' on' : ''}" data-cf="${k}" data-v="${v}">${n}</button>`;
+  const fronts = catF.brand === 'luckor';
+  $('cat-f').innerHTML = `<div class="seg">${chip('brand', 'alla', 'Alla')}${chip('brand', 'ikea', 'IKEA METOD')}${chip('brand', 'fri', 'Fritt mått')}${chip('brand', 'luckor', 'Luckor')}</div>`
+    + (fronts
+      ? `<div class="row"><select data-cs="maker" aria-label="Tillverkare"><option value="">Alla tillverkare</option>${Object.entries(MAKERS).filter(([k]) => k !== 'fri').map(([k, m]) => `<option value="${k}"${catF.maker === k ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+         <select data-cs="material" aria-label="Material"><option value="">Alla material</option>${['lack', 'folie', 'tra', 'rostfritt'].map(k => `<option value="${k}"${catF.material === k ? ' selected' : ''}>${MATERIALS[k]}</option>`).join('')}</select></div>
+         <div class="row"><select data-cs="style" aria-label="Stil"><option value="">Alla stilar</option>${[['slat', 'Släta'], ['ram', 'Ram / shaker'], ['spar', 'Spår och plankor'], ['monster', 'Mönster och linjer']].map(([k, n]) => `<option value="${k}"${catF.style === k ? ' selected' : ''}>${n}</option>`).join('')}</select>
+         <select data-cs="sort" aria-label="Sortera"><option value="">Tillverkare</option><option value="pris"${catF.sort === 'pris' ? ' selected' : ''}>Lägst pris först</option><option value="prisned"${catF.sort === 'prisned' ? ' selected' : ''}>Högst pris först</option></select></div>`
+      : `<select data-cs="type" aria-label="Typ">${TYPES.map(([k, n]) => `<option value="${k}"${catF.type === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`);
+  const ql = q.toLowerCase();
+  if (fronts) {
+    let list = FRONTS.filter(f => f.id !== 'fri' && (!catF.maker || f.maker === catF.maker) && (!catF.material || f.material === catF.material) && (!catF.style || styleGroup(f.style) === catF.style)
+      && (!ql || (f.name + ' ' + MAKERS[f.maker].name + ' ' + f.colors.map(c => c[0]).join(' ')).toLowerCase().includes(ql)));
+    if (catF.sort) list = [...list].sort((a, b) => catF.sort === 'pris' ? a.p - b.p : b.p - a.p);
+    const target = selIds().length ? `${selIds().length === 1 ? 'det markerade' : selIds().length + ' markerade'}` : 'hela köket';
+    $('cat-list').innerHTML = `<p class="hint">Klicka på en lucka för att använda den på ${target}. Priset gäller en dörr 60 × 80 cm${list.some(f => f.approx) ? '; ca-priser är uppskattade' : ''}.</p>`
+      + `<div class="fcards">${list.map(f => `<button class="fcard${(V.style.fp || 'fri') === f.id ? ' on' : ''}" data-fp="${f.id}" title="${esc(MAKERS[f.maker].name + ' ' + f.name)}">
+          <span class="fprev" style="${swatchCss(f.colors[0]?.[1] || '#eee')}">${frontPreviewSVG(f.style)}</span>
+          <span class="fname"><b>${esc(f.name)}</b><small>${esc(MAKERS[f.maker].name)} · ${esc(MATERIALS[f.material] || '')} · ${esc(STYLES[f.style] || '')}</small>
+          <span class="fsw">${f.colors.slice(0, 8).map(c => `<i style="${swatchCss(c[1])}" title="${esc(c[0])}"></i>`).join('')}${f.colors.length > 8 ? `<em>+${f.colors.length - 8}</em>` : ''}${f.custom ? '<em>valfri kulör</em>' : ''}</span></span>
+          <span class="fprice">${f.approx ? 'ca ' : ''}${kr(f.p)}</span></button>`).join('')}</div>`
+      + `<p class="hint">Källor: ${Object.entries(MAKERS).filter(([k]) => k !== 'fri').map(([k, m]) => `<a href="${m.url}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join(' · ')}</p>`;
+    return;
+  }
   const groups = {};
-  for (const c of CATALOG) if (!q || (c.name + ' ' + c.cat).toLowerCase().includes(q.toLowerCase())) (groups[c.cat] ||= []).push(c);
-  $('cat-list').innerHTML = Object.entries(groups).map(([g, list]) => `<h3>${esc(g)}</h3><div class="cards">${list.map(c => `<button class="card" draggable="true" data-key="${c.key}" title="${esc(c.info || c.name)}">${thumb(c)}<span>${esc(c.name)}</span><small>${c.fixed ? `${c.w} × ${c.d}` : (c.widths ? c.widths.join(', ') : c.w)}</small></button>`).join('')}</div>`).join('');
+  for (const c of CATALOG) {
+    if (catF.brand === 'ikea' && c.brand !== 'IKEA') continue;
+    if (catF.brand === 'fri' && c.brand === 'IKEA') continue;
+    if (catF.type && typeOf(c) !== catF.type) continue;
+    if (ql && !(c.name + ' ' + c.cat).toLowerCase().includes(ql)) continue;
+    (groups[c.cat] ||= []).push(c);
+  }
+  $('cat-list').innerHTML = Object.entries(groups).map(([g, list]) => `<h3>${esc(g)}</h3><div class="cards">${list.map(c => { const pr = cardPrice(c); return `<button class="card" draggable="true" data-key="${c.key}" title="${esc(c.info || c.name)}">${thumb(c)}<span>${esc(c.name)}</span><small>${c.fixed ? `${c.w} × ${c.d}` : (c.widths ? c.widths.join(', ') : c.w)}${c.heights ? ` · h ${c.heights.join('/')}` : ''}</small>${pr ? `<small class="price">${pr}</small>` : ''}</button>`; }).join('')}</div>`).join('') || '<p class="hint">Inget matchar filtret.</p>';
+}
+const WOOD_CSS = {oak: '#C4A076', walnut: '#60422E', ash: '#D6C09C', ashwhite: '#E4DAC6', oakdark: '#76563A', oakwhite: '#DCCCB0', oakraw: '#CEBC9E', oakblack: '#342D28'};
+function swatchCss(spec) {
+  if (!spec) return '';
+  if (spec.startsWith('#')) return `background:${spec}`;
+  if (spec === 'steel') return 'background:linear-gradient(135deg,#e1e3e6,#9a9da1)';
+  const c = WOOD_CSS[spec.slice(5)] || '#C4A076';
+  return `background:repeating-linear-gradient(90deg,${c} 0 3px,color-mix(in srgb,${c} 86%,#000) 3px 4px,${c} 4px 7px)`;
+}
+function frontPreviewSVG(st) {
+  const g = 'stroke="rgba(0,0,0,.28)" stroke-width="1.2" fill="none"';
+  const body = {
+    shaker: `<rect x="5" y="5" width="30" height="40" ${g}/>`, shakersmal: `<rect x="3.5" y="3.5" width="33" height="43" ${g}/>`,
+    spegel: `<rect x="5" y="5" width="30" height="40" ${g}/><rect x="8" y="8" width="24" height="34" ${g}/>`,
+    spar: [8, 13, 18, 23, 28, 33].map(x => `<line x1="${x}" y1="1" x2="${x}" y2="49" ${g}/>`).join(''),
+    plank: [10, 20, 30].map(x => `<line x1="${x}" y1="1" x2="${x}" y2="49" ${g}/>`).join(''),
+    linje: `<rect x="4" y="4" width="32" height="42" rx="1" ${g}/>`,
+    rutor: `<line x1="20" y1="1" x2="20" y2="49" ${g}/><line x1="1" y1="17" x2="39" y2="17" ${g}/><line x1="1" y1="33" x2="39" y2="33" ${g}/>`,
+    golden: `<line x1="15" y1="1" x2="15" y2="49" ${g}/><line x1="15" y1="31" x2="39" y2="31" ${g}/>`,
+  }[st] || '';
+  return `<svg viewBox="0 0 40 50" aria-hidden="true">${body}</svg>`;
 }
 
 // ---------- Egenskaper ----------
@@ -1190,8 +1252,10 @@ function renderProps() {
     const ids = selIds();
     box.innerHTML = `<div class="ph"><strong>${ids.length} objekt markerade</strong><span>${esc([...new Set(ids.map(id => defOf(getItem(id)).name))].slice(0, 4).join(', '))}${new Set(ids.map(id => defOf(getItem(id)).name)).size > 4 ? '…' : ''}</span></div>
       <p class="hint">Dra i något av dem för att flytta alla. <kbd>Skift</kbd>-klicka för att lägga till eller ta bort ett objekt, eller håll <kbd>Skift</kbd> och dra en ruta. Piltangenterna flyttar alla, <kbd>R</kbd> vrider gruppen.</p>
-      <div class="tool-row"><button class="z-btn z-btn-sm" id="p-mrot">Vrid 90°</button><button class="z-btn z-btn-sm" id="p-mdup">Duplicera</button><button class="z-btn z-btn-sm danger" id="p-mdel">Ta bort</button></div>`;
+      <div class="tool-row"><button class="z-btn z-btn-sm" id="p-mrot">Vrid 90°</button><button class="z-btn z-btn-sm" id="p-mdup">Duplicera</button><button class="z-btn z-btn-sm danger" id="p-mdel">Ta bort</button></div>`
+      + frontControls(ids.map(getItem).filter(Boolean));
     $('p-mrot').onclick = () => rotateSel(90); $('p-mdup').onclick = dupSel; $('p-mdel').onclick = delSel;
+    wireFrontControls(ids);
     return;
   }
   if (!it) { box.innerHTML = `<p class="hint">Klicka på ett objekt för att ändra det. Dra från katalogen eller klicka på en byggkloss för att lägga till.</p><p class="keys"><kbd>R</kbd> vrid · <kbd>Del</kbd> ta bort · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicera · <kbd>Alt</kbd> dra utan att fästa · piltangenter flyttar 1 cm · <kbd>Skift</kbd>-klick eller <kbd>Skift</kbd>+dra en ruta markerar flera</p>`; return; }
@@ -1202,6 +1266,10 @@ function renderProps() {
   if (!def.fixed) {
     h += `<label>${def.free ? 'Längd' : 'Bredd'} (cm)<span class="row"><select id="p-wsel">${opt([...new Set([...widths, W(it)])].sort((a, b) => a - b), W(it))}</select>${def.custom || !widths.includes(W(it)) ? `<input id="p-w" type="number" min="5" max="600" step="${def.free ? 1 : 0.5}" value="${W(it)}" aria-label="Längd i cm">` : ''}</span></label>`;
     if (def.depths) h += `<label>Djup (cm)<span class="row"><select id="p-d">${opt([...new Set([...def.depths, D(it)])].sort((a, b) => a - b), D(it))}</select>${def.custom || def.free ? `<input id="p-dn" type="number" min="10" max="600" step="0.5" value="${D(it)}" aria-label="Djup i cm">` : ''}</span></label>`;
+  }
+  if (def.heights && !def.fixed) {
+    const hc = Math.round(H(it) - (def.hplus || 0));
+    h += `<label>Höjd, stomme (cm)<select id="p-h">${opt([...new Set([...def.heights, hc])].sort((a, b) => a - b), hc)}</select></label>`;
   }
   if (canRound(it)) {
     const r4 = radiiOf(it), m = Math.min(W(it), D(it)) / 2, all = r4.every(v => Math.abs(v - r4[0]) < 0.05);
@@ -1214,10 +1282,7 @@ function renderProps() {
   if (['base'].includes(def.kind) && !['dm','oven','wineglass','winedoor'].includes(def.front)) h += `<label>Front<select id="p-front">${opt(['run','door','drawers','sink','blind','filler'], it.front || def.front, v => ({run:'Luckor om ca 60 cm', door:'Dörr', drawers:'Lådor', sink:'Diskskåp', blind:'Blindhörn', filler:'Passbit'}[v]))}</select></label>`;
   if (hasDoors(it)) h += `<label>Luckornas gångjärn<select id="p-hinge">${[['', W(it) > 61 && !['run'].includes(it.front || def.front) ? 'Standard (dubbla utåt)' : 'Standard'], ['l', 'Vänster'], ['r', 'Höger']].map(([v, n]) => `<option value="${v}"${(it.hinge || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
   if (def.kind === 'appliance') h += `<label>Färg<select id="p-acolor">${[['steel', 'Rostfritt'], ['black', 'Svart'], ['white', 'Vit'], ['creme', 'Crème'], ['red', 'Röd'], ['mint', 'Mint']].map(([v, n]) => `<option value="${v}"${(it.acolor || def.acolor || 'steel') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
-  if (['base','tall','wall','island','bench'].includes(def.kind)) {
-    const own = it.color?.startsWith('#');
-    h += `<label>Färg<span class="row"><select id="p-color"><option value="">Som stilen</option>${STYLE_OPTIONS.front.filter(([k]) => k !== 'egen').map(([k, n]) => `<option value="${k}"${it.color === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="#"${own ? ' selected' : ''}>Egen färg…</option></select>${own ? `<input type="color" id="p-hex" value="${esc(it.color)}" aria-label="Egen färg">` : ''}</span></label>`;
-  }
+  h += frontControls([it]);
   if (def.kind === 'plant') {
     h += `<label>Kruka<select id="p-pot">${[['terrakotta', 'Terrakotta'], ['vit', 'Vit'], ['svart', 'Svart'], ['gron', 'Grön glaserad'], ['gra', 'Grå betong']].map(([v, n]) => `<option value="${v}"${(it.pot || def.pot_c) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
     h += `<label>Står på höjd (cm)<span class="row"><input type="number" id="p-z0" min="0" max="250" step="1" value="${Z0(it)}"></span></label><div class="tool-row"><button class="z-btn z-btn-sm" data-z0="0">Golvet</button><button class="z-btn z-btn-sm" data-z0="90">Bänken</button><button class="z-btn z-btn-sm" data-z0="sill">Fönsterbänken</button></div>`;
@@ -1243,8 +1308,12 @@ function renderProps() {
   }));
   on('p-front', 'change', e => setProp(it.id, {front: e.target.value}));
   on('p-open', 'change', e => setProp(it.id, {open: e.target.checked}));
-  on('p-color', 'change', e => setProp(it.id, {color: e.target.value === '#' ? (it.color?.startsWith('#') ? it.color : '#D9CFA6') : (e.target.value || undefined)}));
-  on('p-hex', 'change', e => setProp(it.id, {color: e.target.value}));
+  on('p-h', 'change', e => {
+    const hc = +e.target.value, patch = {h: hc + (def.hplus || 0)};
+    if (def.kind === 'wall') patch.z0 = Math.max(120, 220 - hc); // överkanten i linje med högskåpen
+    setProp(it.id, patch);
+  });
+  wireFrontControls([it.id]);
   on('p-pot', 'change', e => setProp(it.id, {pot: e.target.value}));
   on('p-z0', 'change', e => setProp(it.id, {z0: Math.max(0, Math.min(250, +e.target.value || 0))}));
   box.querySelectorAll('[data-z0]').forEach(b => b.addEventListener('click', () => {
@@ -1264,6 +1333,146 @@ function renderProps() {
   on('p-rot', 'change', e => setProp(it.id, {rot: ((Math.round(+e.target.value || 0) % 360) + 360) % 360}));
   on('p-dup', 'click', dupSel); on('p-del', 'click', delSel);
 }
+// ---------- Luckor, färger och material per objekt ----------
+const SIDE_MATS = [['', 'Som luckorna'], ['wood:oak', 'Ekfaner'], ['wood:oakwhite', 'Ljus ek'], ['wood:oakdark', 'Mörk ek'], ['wood:walnut', 'Valnöt'], ['wood:ash', 'Ask'], ['#F1F0EC', 'Vit'], ['#232323', 'Svart']];
+function frontOptions(cur, inherit) {
+  const groups = {};
+  for (const f of FRONTS) (groups[f.maker] ||= []).push(f);
+  const kf = FRONT[V.style.fp || 'fri'] || FRONT.fri, kname = kf.id === 'fri' ? 'egen stil' : MAKERS[kf.maker].name + ' ' + kf.name;
+  return (inherit ? `<option value="">Som köket (${esc(kname)})</option>` : '')
+    + Object.entries(groups).map(([m, list]) => `<optgroup label="${esc(MAKERS[m].name)}">${list.map(f => `<option value="${f.id}"${cur === f.id ? ' selected' : ''}>${esc(f.name)}${f.id === 'fri' ? '' : ` · ${f.approx ? 'ca ' : ''}${kr(f.p)}`}</option>`).join('')}</optgroup>`).join('');
+}
+/** Colour chips: the front's own colours, then the project's own colours ("Egna färger"). */
+function colorChips(prod, cur, attr) {
+  const chip = (spec, name) => `<button type="button" class="sw${cur && spec.toLowerCase() === cur.toLowerCase() ? ' on' : ''}" ${attr}="${esc(spec)}" title="${esc(name)}" aria-label="${esc(name)}" style="${swatchCss(spec)}"></button>`;
+  const own = prod.colors.length ? prod.colors.map(([n, s]) => chip(s, n)) : STYLE_OPTIONS.front.filter(o => o[0] !== 'egen').map(([, n, s]) => chip(s, n));
+  const pal = V.style.palette || [];
+  return `<div class="sws">${own.join('')}</div>` + (pal.length ? `<div class="sws pal"><small>Egna färger</small>${pal.map(c => chip(c.c, c.n)).join('')}</div>` : '');
+}
+function frontControls(its) {
+  const withFronts = its.filter(o => ['base', 'tall', 'wall', 'island', 'bench'].includes(defOf(o).kind) && !['winefree', 'freefridge'].includes(defOf(o).front));
+  const withTop = its.filter(o => ['base', 'island', 'top'].includes(defOf(o).kind));
+  if (!withFronts.length && !withTop.length) return '';
+  let h = '';
+  if (withFronts.length) {
+    const it = withFronts[0], r = resolveFront(it, V.style), same = k => withFronts.every(o => (o[k] || '') === (it[k] || ''));
+    h += `<h4 class="sub">Luckor${withFronts.length > 1 ? ` <small>(${withFronts.length} st)</small>` : ''}</h4>`;
+    h += `<label>Lucka<select id="p-fp">${same('fp') ? '' : '<option value="~" selected>Olika</option>'}${frontOptions(same('fp') ? it.fp || '' : '~', true)}</select></label>`;
+    h += `<label>Färg <small class="muted">${esc(r.name)}${it.color ? '' : ' · som köket'}</small></label>${colorChips(r.prod, it.color ? r.spec : null, 'data-col')}`;
+    const hex = r.spec.startsWith('#') ? r.spec : '#D9CFA6';
+    h += `<div class="row colrow"><input type="color" id="p-hex" value="${esc(hex)}" aria-label="Egen färg" title="Välj en egen färg"><input class="z-input" id="p-colname" placeholder="Namn på färgen" aria-label="Namn på egen färg"><button type="button" class="z-tool" id="p-savecol" title="Spara färgen bland Egna färger så att den går att använda på andra luckor">Spara</button>${it.color ? '<button type="button" class="z-tool" id="p-colreset" title="Använd kökets färg">Som köket</button>' : ''}</div>`;
+    if (!['tra', 'rostfritt'].includes(r.prod.material)) h += `<label>Yta<select id="p-fin">${[['', 'Som luckan'], ['matt', 'Matt'], ['halvmatt', 'Halvmatt'], ['blank', 'Blank']].map(([v, n]) => `<option value="${v}"${(it.fin || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    if (r.prod.id === 'fri') h += `<label>Luckstil<select id="p-fstyle"><option value="">Som köket</option>${STYLE_OPTIONS.frontstyle.map(([v, n]) => `<option value="${v}"${it.fstyle === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+    h += `<label>Handtag<select id="p-hs"><option value="">Som köket</option>${STYLE_OPTIONS.handle.map(([v, n]) => `<option value="${v}"${it.hs === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+    if (withFronts.some(o => defOf(o).kind === 'island')) h += `<label>Gavlar och baksida<select id="p-sides">${SIDE_MATS.map(([v, n]) => `<option value="${v}"${(withFronts.find(o => defOf(o).kind === 'island').sides || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    if (r.prod.id !== 'fri') h += `<p class="hint">${esc(MAKERS[r.prod.maker].name)} ${esc(r.prod.name)}: ${esc(MATERIALS[r.prod.material] || '')}, ${r.prod.approx ? 'ca ' : ''}${kr(r.prod.p)} för 60 × 80 cm. <a href="${MAKERS[r.prod.maker].url}" target="_blank" rel="noopener">Tillverkarens sida</a></p>`;
+  }
+  if (withTop.length) h += `<label>Bänkskiva<select id="p-wt"><option value="">Som köket</option>${STYLE_OPTIONS.worktop.map(([v, n]) => `<option value="${v}"${withTop[0].wt === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+  return h;
+}
+/** Sets the same properties on several items as one undo step. */
+function setMany(ids, patch) {
+  const before = snapshot();
+  for (const id of ids) { const it = getItem(id); if (!it) continue; for (const [k, v] of Object.entries(patch)) { if (v === undefined || v === '') delete it[k]; else it[k] = v; } }
+  commit(before);
+}
+function wireFrontControls(ids) {
+  const box = $('props'), on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
+  on('p-fp', 'change', e => { if (e.target.value !== '~') setMany(ids, {fp: e.target.value, color: undefined}); });
+  box.querySelectorAll('[data-col]').forEach(b => b.addEventListener('click', () => setMany(ids, {color: b.dataset.col})));
+  on('p-hex', 'change', e => setMany(ids, {color: e.target.value}));
+  on('p-colreset', 'click', () => setMany(ids, {color: undefined}));
+  on('p-savecol', 'click', () => {
+    const c = $('p-hex').value, n = ($('p-colname').value || '').trim() || c.toUpperCase();
+    addOwnColor(n, c); setMany(ids, {color: c}); renderStylePanel(); toast(`${n} finns nu under Egna färger`);
+  });
+  on('p-fin', 'change', e => setMany(ids, {fin: e.target.value}));
+  on('p-fstyle', 'change', e => setMany(ids, {fstyle: e.target.value}));
+  on('p-hs', 'change', e => setMany(ids, {hs: e.target.value}));
+  on('p-wt', 'change', e => setMany(ids, {wt: e.target.value}));
+  on('p-sides', 'change', e => setMany(ids.filter(id => defOf(getItem(id)).kind === 'island'), {sides: e.target.value}));
+}
+/** Own colours live in the style of every variant, so they can be reused across the whole kitchen. */
+function addOwnColor(n, c) {
+  const add = st => { st.palette = (st.palette || []).filter(x => x.c.toLowerCase() !== c.toLowerCase()); st.palette.push({n, c}); };
+  add(V.style); for (const v of P.variants) if (v.style && v.id !== V.id) add(v.style);
+}
+
+// ---------- Kostnad och inköpslista ----------
+const buy = {open: false, pos: null};
+function renderCost() {
+  if (!V) return;
+  let L;
+  try { L = shoppingList(V, priceHelpers()); } catch (e) { console.warn(e); return; }
+  const b = $('cost'); if (!b) return;
+  b.innerHTML = `<span class="z-chip-label">Kostnad</span> <b>ca ${kr(L.total)}</b>${L.missing ? `<small title="${L.missing} rader saknar pris"> +${L.missing}</small>` : ''}`;
+  b.setAttribute('aria-expanded', String(buy.open));
+  if (buy.open) renderBuyList(L);
+}
+function renderBuyList(L = shoppingList(V, priceHelpers())) {
+  const el = $('buylist'); el.hidden = false;
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && !scrub) return; // skriver i ett fält
+  const secs = {};
+  for (const l of L.lines) (secs[l.sec] ||= []).push(l);
+  let i = 0;
+  const rows = Object.entries(secs).map(([sec, ls]) => `<tr class="sec"><th colspan="4">${esc(sec)}<span>${kr(ls.reduce((s, l) => s + (l.sum || 0), 0))}</span></th></tr>` + ls.map(l => `<tr${l.unit == null ? ' class="nop"' : ''}>
+      <td class="q">${String(Math.round(l.qty * 100) / 100).replace('.', ',')}${l.unitLabel ? ' ' + l.unitLabel : ''}</td>
+      <td class="n">${esc(l.name)}${l.detail ? `<small>${esc(l.detail)}</small>` : ''}</td>
+      <td class="u"><input type="number" min="0" step="10" id="bl-${i++}" data-pk="${esc(l.key)}" value="${l.unit ?? ''}" placeholder="pris" aria-label="Styckpris för ${esc(l.name)}" title="${l.mine ? 'Ditt eget pris' : l.approx ? 'Uppskattat pris. Skriv in ditt eget.' : 'Pris från tillverkaren. Skriv in ditt eget.'}"${l.mine ? ' class="mine"' : ''}>${l.mine ? `<button type="button" class="rs" data-reset="${esc(l.key)}" title="Tillbaka till uppskattat pris">↺</button>` : l.approx ? '<i>ca</i>' : ''}</td>
+      <td class="s">${kr(l.sum)}</td></tr>`).join('')).join('');
+  const used = [...new Set(L.lines.map(l => l.src).filter(Boolean))];
+  el.innerHTML = `<header class="bl-h" title="Dra för att flytta"><b>Inköpslista</b><span class="muted">${esc(V.name || '')}</span><span class="z-spacer"></span>
+      <button type="button" class="z-tool" id="bl-copy">Kopiera</button><button type="button" class="z-tool" id="bl-csv">CSV</button><button type="button" class="z-tool icon" id="bl-close" aria-label="Stäng">✕</button></header>
+    <div class="bl-b"><table><thead><tr><th>Antal</th><th>Vad</th><th>Á-pris</th><th>Summa</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <footer class="bl-f"><div class="tot"><span>Totalt</span><b>ca ${kr(L.total)}</b></div>
+      ${L.missing ? `<p class="warn">${L.missing} rader saknar pris (vitvaror, apparater och möbler). Skriv in priset så räknas det med.</p>` : ''}
+      <p class="hint">Priserna är ungefärliga och hämtades i december 2026. Med "ca" är priset uppskattat från en annan storlek, ett prisexempel eller ett annat land. Kontrollera hos tillverkaren innan du beställer. Håll <kbd>Ctrl</kbd> och dra i ett pris för att ändra det.</p>
+      <p class="hint">${used.map(u => { const m = Object.values(MAKERS).find(x => x.url === u); return `<a href="${u}" target="_blank" rel="noopener">${esc(m ? m.name : 'IKEA METOD')}</a>`; }).join(' · ')}</p></footer>`;
+  if (buy.pos) Object.assign(el.style, {left: buy.pos[0] + 'px', top: buy.pos[1] + 'px', right: 'auto'});
+}
+function setBuyPrice(key, v) {
+  const before = snapshot();
+  V.style.prices = {...(V.style.prices || {})};
+  if (v === null) delete V.style.prices[key]; else V.style.prices[key] = v;
+  commit(before);
+}
+function buyText(sep = '\t') {
+  const L = shoppingList(V, priceHelpers()), q = s => sep === ';' ? `"${String(s).replace(/"/g, '""')}"` : s;
+  return [['Avsnitt', 'Antal', 'Vad', 'Detalj', 'Á-pris (kr)', 'Summa (kr)', 'Uppskattat'].map(q).join(sep),
+    ...L.lines.map(l => [l.sec, String(l.qty).replace('.', ','), l.name, l.detail, l.unit ?? '', l.sum ?? '', l.approx && !l.mine ? 'ca' : ''].map(q).join(sep)),
+    ['', '', 'Totalt', '', '', L.total, ''].map(q).join(sep)].join('\n');
+}
+function wireBuyList() {
+  const el = $('buylist');
+  $('cost').addEventListener('click', () => { buy.open = !buy.open; if (!buy.open) el.hidden = true; renderCost(); });
+  el.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.id === 'bl-close') { buy.open = false; el.hidden = true; renderCost(); }
+    else if (t.id === 'bl-copy') navigator.clipboard?.writeText(buyText()).then(() => toast('Inköpslistan är kopierad. Klistra in i ett kalkylark.'), () => toast('Det gick inte att kopiera'));
+    else if (t.id === 'bl-csv') {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + buyText(';')], {type: 'text/csv'}));
+      a.download = `Inköpslista ${(P.name || 'kök').replace(/[^\p{L}\p{N} _-]/gu, '')}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } else if (t.dataset.reset) setBuyPrice(t.dataset.reset, null);
+  });
+  el.addEventListener('change', e => {
+    const inp = e.target.closest('input[data-pk]'); if (!inp) return;
+    if (!scrub) inp.blur();
+    setBuyPrice(inp.dataset.pk, inp.value === '' ? null : Math.max(0, +inp.value));
+  });
+  // flytta panelen genom att dra i rubriken
+  let drag = null;
+  el.addEventListener('pointerdown', e => {
+    if (!e.target.closest('.bl-h') || e.target.closest('button')) return;
+    const r = el.getBoundingClientRect(); drag = [e.clientX - r.left, e.clientY - r.top]; el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const x = Math.max(0, Math.min(innerWidth - 120, e.clientX - drag[0])), y = Math.max(0, Math.min(innerHeight - 60, e.clientY - drag[1]));
+    buy.pos = [x, y]; Object.assign(el.style, {left: x + 'px', top: y + 'px', right: 'auto'});
+  });
+  el.addEventListener('pointerup', () => { drag = null; });
+}
+
 function renderChecks() {
   const L = checks.list, n = {err: 0, warn: 0};
   L.forEach(c => n[c.sev] !== undefined && n[c.sev]++);
@@ -1273,8 +1482,15 @@ function renderChecks() {
   $('stats').innerHTML = stats(V).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 function renderStylePanel() {
-  const names = {front:'Luckor', frontstyle:'Luckstil', finish:'Yta på luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
-  $('style').innerHTML = Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${(V.style[k] ?? DEFAULT_STYLE[k]) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
+  const prod = FRONT[V.style.fp || 'fri'] || FRONT.fri, r = resolveFront(null, V.style);
+  const names = prod.id === 'fri' ? {front:'Luckornas färg', frontstyle:'Luckstil', finish:'Yta på luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'}
+    : {finish:'Yta på luckor', handle:'Handtag', worktop:'Bänkskiva', floor:'Golv', splash:'Stänkskydd', wall:'Väggar'};
+  const pal = V.style.palette || [];
+  const head = `<label>Luckor<select data-s="fp">${frontOptions(prod.id, false)}</select></label>`
+    + (prod.id === 'fri' ? '' : `<label>Färg <small class="muted">${esc(r.name)}</small></label>${colorChips(prod, r.spec, 'data-scol')}`)
+    + `<div class="palette"><small>Egna färger</small><div class="sws">${pal.map((c, i) => `<span class="swp"><button type="button" class="sw" data-scol="${esc(c.c)}" style="${swatchCss(c.c)}" title="${esc(c.n)}: använd på hela köket" aria-label="${esc(c.n)}"></button><button type="button" class="x" data-paldel="${i}" title="Ta bort ${esc(c.n)}" aria-label="Ta bort ${esc(c.n)}">×</button></span>`).join('') || '<span class="muted">Inga än</span>'}</div>
+      <div class="row colrow"><input type="color" id="pal-hex" value="#9DAA94" aria-label="Ny egen färg"><input class="z-input" id="pal-name" placeholder="Namn, t.ex. NCS S 3010-G30Y" aria-label="Namn på färgen"><button type="button" class="z-tool" id="pal-add">Lägg till</button></div></div>`;
+  $('style').innerHTML = head + Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${(V.style[k] ?? DEFAULT_STYLE[k]) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
       + (k === 'front' && V.style.front === 'egen' ? `<label>Egen färg<span class="row"><input type="color" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" aria-label="Luckornas färg"><input class="z-input hex" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" maxlength="7" aria-label="Färgkod"></span></label>` : '')).join('')
     + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="z-input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
 }
@@ -1499,6 +1715,16 @@ export async function start(root, ctx) {
   wirePlan(); wireRoomPanels(); wireSunCompass();
   document.addEventListener('keydown', onKey);
   $('cat-q').addEventListener('input', e => renderCatalog(e.target.value));
+  $('cat-f').addEventListener('click', e => { const b = e.target.closest('[data-cf]'); if (b) { catF[b.dataset.cf] = b.dataset.v; renderCatalog(); } });
+  $('cat-f').addEventListener('change', e => { const s = e.target.closest('[data-cs]'); if (s) { catF[s.dataset.cs] = s.value; renderCatalog(); } });
+  $('cat-list').addEventListener('click', e => {
+    const f = e.target.closest('[data-fp]'); if (!f) return;
+    const prod = FRONT[f.dataset.fp], ids = selIds();
+    if (ids.length) { setMany(ids, {fp: prod.id, color: undefined}); toast(`${MAKERS[prod.maker].name} ${prod.name} på ${ids.length === 1 ? 'det markerade' : ids.length + ' markerade'}`); }
+    else { const before = snapshot(); V.style.fp = prod.id; delete V.style.fcol; commit(before); renderStylePanel(); toast(`${MAKERS[prod.maker].name} ${prod.name} på hela köket`); }
+    renderCatalog();
+  });
+  wireBuyList();
   $('cat-list').addEventListener('click', e => { const b = e.target.closest('.card'); if (b) addItem(b.dataset.key); });
   $('cat-list').addEventListener('dragstart', e => { const b = e.target.closest('.card'); if (b) e.dataTransfer.setData('text/kp', b.dataset.key); });
   $('chk-list').addEventListener('click', e => {
@@ -1511,8 +1737,24 @@ export async function start(root, ctx) {
     revealCheck(c);
     refresh();
   });
+  $('style').addEventListener('click', e => {
+    const c = e.target.closest('[data-scol]'), del = e.target.closest('[data-paldel]');
+    if (c) { // en färg för hela köket
+      const before = snapshot();
+      if ((V.style.fp || 'fri') === 'fri') { V.style.front = 'egen'; V.style.frontColor = c.dataset.scol.startsWith('#') ? c.dataset.scol : V.style.frontColor; if (!c.dataset.scol.startsWith('#')) V.style.front = (STYLE_OPTIONS.front.find(o => o[2] === c.dataset.scol) || ['vit'])[0]; }
+      else V.style.fcol = c.dataset.scol;
+      commit(before); renderStylePanel();
+    } else if (del) {
+      const before = snapshot(), i = +del.dataset.paldel; V.style.palette = (V.style.palette || []).filter((_, j) => j !== i); commit(before); renderStylePanel();
+    } else if (e.target.id === 'pal-add') {
+      const before = snapshot(), cc = $('pal-hex').value, n = ($('pal-name').value || '').trim() || cc.toUpperCase();
+      addOwnColor(n, cc); commit(before); renderStylePanel(); renderProps();
+    }
+  });
   $('style').addEventListener('change', e => {
+    if (e.target.id === 'pal-hex' || e.target.id === 'pal-name') return;
     const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
+    if (s === 'fp') { V.style.fp = e.target.value; delete V.style.fcol; commit(before); renderStylePanel(); renderCatalog(); return; }
     if (s === 'frontColor' && !/^#[0-9a-f]{6}$/i.test(e.target.value)) return toast('Skriv färgen som #rrggbb');
     if (s) V.style[s] = e.target.value;
     if (w) V.sills[w] = +e.target.value;
