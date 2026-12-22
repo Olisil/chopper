@@ -698,6 +698,7 @@ function lightOpenings() {
   }
   for (const o of r.openings) {
     if (o.closed) continue; // en stängd dörr släpper inte in något ljus
+    if (r.complete) continue; // hela våningen är ritad: ljuset kommer från de andra rummens fönster, genom öppningen
     // åt vilket håll ligger köket? Öppningar som inte gränsar till köket tas inte med.
     const c = [o.x + o.w / 2, o.y + o.h / 2], vert = o.w < o.h;
     let iv = null;

@@ -142,6 +142,8 @@ export function compileRoom(spec) {
     areas: C.areas || [],
     blocks: C.blocks || [],
     labels: C.labels || [],
+    // the whole floor is drawn: openings between rooms are passages, and every room's windows light it
+    complete: !!C.complete,
     box,
     bounds: [box[0] - 60, box[1] - 60, box[2] + 120, box[3] + 120],
     kitchenView: [kv[0] - 70, kv[1] - 70, kv[2] + 140, kv[3] + 140],

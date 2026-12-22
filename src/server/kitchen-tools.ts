@@ -121,7 +121,45 @@ function describeItem(it: Item, idx: number, ws: Wall[], items: Item[]) {
   return o;
 }
 
-function roomInfo(d: Doc) {
+/** What is drawn around the kitchen (the rest of the floor): a short summary, or everything with full. */
+// ---------- Surroundings (the rest of the floor) ----------
+const coord = (v: unknown, what: string) => { const n = +(v as number); if (!Number.isFinite(n) || Math.abs(n) > 10000) throw new ToolError(`${what} must be a number of cm (within ±10000).`); return r1(n); };
+const polyOf = (P: unknown, what: string) => {
+  if (!Array.isArray(P) || P.length < 3 || P.length > 400) throw new ToolError(`${what} needs 3–400 corners.`);
+  return P.map((p: any) => { if (!Array.isArray(p) || p.length < 2) throw new ToolError(`${what}: each corner is [x, y].`); return [coord(p[0], what), coord(p[1], what)]; });
+};
+const sized = (o: any, what: string) => { const w = coord(o.w, what), h = coord(o.h, what); if (w <= 0 || h <= 0) throw new ToolError(`${what} needs a positive size.`); return { x: coord(o.x, what), y: coord(o.y, what), w, h }; };
+const cap = (L: unknown, n: number, what: string) => { const A = Array.isArray(L) ? L : []; if (A.length > n) throw new ToolError(`At most ${n} ${what}.`); return A; };
+let sseq = 0;
+const okId = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null);
+const sid = (p: string) => `${p}-${Date.now().toString(36)}${(sseq++).toString(36)}`;
+/** Turns the tool's surroundings into the room's context (the form room.js draws). */
+export function surroundingsFrom(a: any) {
+  const name = (v: unknown, def: string) => String(v ?? def).slice(0, 80);
+  return {
+    walls: cap(a.walls, 400, "walls").map((P, i) => polyOf(P, `Wall ${i + 1}`)),
+    windows: cap(a.windows, 100, "windows").map((w: any, i) => ({ id: okId(w.id) || sid("cw"), name: name(w.name, `Fönster ${i + 1}`), ...sized(w, `Window ${i + 1}`), inner: ["n", "e", "s", "w"].includes(w.inner) ? w.inner : "s",
+      sill: Math.max(0, Math.min(300, +(w.sill ?? 90))), head: Math.max(30, Math.min(400, +(w.head ?? 210))), sashes: Math.max(1, Math.min(4, Math.round(+(w.sashes ?? 2)))), other: true })),
+    openings: cap(a.openings, 100, "openings").map((o: any, i) => ({ id: okId(o.id) || sid("co"), name: name(o.name, o.door ? `Dörr ${i + 1}` : `Öppning ${i + 1}`), ...sized(o, `Opening ${i + 1}`), head: Math.max(50, Math.min(400, +(o.head ?? 210))), ...(o.door ? { door: true } : {}), ...(o.exterior ? { exterior: true } : {}) })),
+    areas: [
+      ...cap(a.floors, 50, "floor areas").map((f: any, i) => ({ kind: f.tile ? "tile" : "floor", poly: polyOf(f.poly, `Floor ${i + 1}`) })),
+      ...cap(a.stairs, 10, "stairs").map((P, i) => ({ kind: "stair", poly: polyOf(P, `Stair ${i + 1}`) })),
+    ],
+    blocks: cap(a.blocks, 50, "blocks").map((b: any, i) => { const s = sized({ ...b, h: b.d }, `Block ${i + 1}`); return { kind: b.kind === "toilet" ? "toilet" : "box", name: name(b.name, ""), rect: [s.x, s.y, s.w, s.h], h: Math.max(5, Math.min(400, +(b.h ?? 90))) }; }),
+    labels: cap(a.rooms, 40, "room names").map((l: any) => [name(l.name, "").toUpperCase(), coord(l.x, "Room name x"), coord(l.y, "Room name y"), Math.max(6, Math.min(30, +(l.size ?? 12)))]),
+    ...(a.whole_floor ? { complete: true } : {}),
+  };
+}
+
+function surroundingsInfo(d: Doc, full: boolean) {
+  const C = (d.room as any).context;
+  if (!C) return full ? { surroundings: null, kitchen_outline: (d.room as any).floor ?? null } : {};
+  const rooms = (C.labels || []).map((l: any[]) => String(l[0]));
+  if (!full) return { surroundings: { walls: (C.walls || []).length, windows: (C.windows || []).length, openings: (C.openings || []).length, rooms, whole_floor: !!C.complete } };
+  return { surroundings: C, kitchen_outline: (d.room as any).floor ?? null };
+}
+
+function roomInfo(d: Doc, full = false) {
   const R = room.R.room, ws = walls();
   const holes = [...R.windows.map((h: any) => ({ ...h, type: "window" })), ...R.openings.map((h: any) => ({ ...h, type: h.door ? "door" : "opening" }))];
   return {
@@ -139,11 +177,12 @@ function roomInfo(d: Doc) {
       return { wall: w.letter, length: r1(w.L), faces: w.faces, holes: hs };
     }),
     note: "Walls are seen from inside the room. from_left is cm from the wall's left end. Plan coordinates are cm with y growing southwards; rot 0 means an item's front faces south.",
+    ...surroundingsInfo(d, full),
     ...(d.room.raw ? { imported: true } : {}),
   };
 }
 
-function summary(c: Ctx, r: Row, d: Doc, v: Variant) {
+function summary(c: Ctx, r: Row, d: Doc, v: Variant, full = false) {
   const items = v.items.map((it) => ({ ...it }));
   items.forEach((it, i) => (it.id = "n" + i));
   setRoomFrom(d);
@@ -156,7 +195,7 @@ function summary(c: Ctx, r: Row, d: Doc, v: Variant) {
     open_in_chopper: link(c, r.id, v.id),
     variants: d.variants.map((x) => ({ id: x.id, name: x.name, items: x.items.length })),
     variant: { id: v.id, name: v.name, note: v.note || "", style: V.style, items: items.map((it, i) => describeItem(it, i, ws, items)) },
-    room: roomInfo(d),
+    room: roomInfo(d, full),
     checks,
     stats: Object.fromEntries(core.stats(V)),
     cost: { total_sek: L.total, lines_without_price: L.missing },
@@ -241,8 +280,8 @@ export const TOOLS: Tool[] = [
   {
     name: "get_kitchen", title: "Read a kitchen",
     description: "Reads a kitchen: its walls (A, B, C… with lengths, windows and doors), the variant's items with their wall and position, style, Chopper's checks (collisions, clearances, work triangle), stats and estimated cost. Item numbers are used by update_items and remove_items; read again after removing items.",
-    inputSchema: S({ kitchen_id: KITCHEN, variant: VARIANT }, ["kitchen_id"]),
-    async run(c, a) { const r = await rowFor(c, a.kitchen_id); const d = parse(r); return summary(c, r, d, pickVariant(d, a.variant)); },
+    inputSchema: S({ kitchen_id: KITCHEN, variant: VARIANT, include_surroundings: { type: "boolean", description: "Also return what is drawn around the kitchen (the rest of the floor) in full, and the kitchen's floor outline in plan coordinates." } }, ["kitchen_id"]),
+    async run(c, a) { const r = await rowFor(c, a.kitchen_id); const d = parse(r); return summary(c, r, d, pickVariant(d, a.variant), !!a.include_surroundings); },
   },
   {
     name: "get_catalog", title: "Catalog",
@@ -402,12 +441,27 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_room", title: "Room", write: true,
-    description: "Changes the room: ceiling height, and adds or removes windows, doors and openings on its walls (for rooms drawn in Chopper; imported plans only take height). Removing uses the hole's wall and from_left from get_kitchen.",
-    inputSchema: S({ kitchen_id: KITCHEN, height: num("Ceiling height, cm."), add_holes: { type: "array", items: S({ type: { type: "string", enum: ["window", "door", "opening"] }, wall: str("Wall letter"), from_left: num("cm"), width: num("cm"), sill: num("cm"), head: num("cm") }, ["type", "wall", "width"]) }, remove_holes: { type: "array", items: S({ wall: str("Wall letter"), from_left: num("cm, as get_kitchen gives it") }, ["wall", "from_left"]) } }, ["kitchen_id"]),
+    description: "Changes the room: ceiling height, adds or removes windows, doors and openings on its walls (for rooms drawn in Chopper; imported plans only take height), and draws the rest of the floor around the kitchen (surroundings). Removing uses the hole's wall and from_left from get_kitchen. Surroundings are in plan coordinates (cm, y southwards; get_kitchen with include_surroundings gives the kitchen outline and what is drawn now) and replace what was there: other rooms' walls as polygons (leave gaps where windows, doors and openings are, and don't repeat the kitchen's own walls), windows and openings as rectangles in those gaps, floor areas, low blocks (a stove, a cabinet) and room names. They show in the plan and 3D and cast shadows in the light study; with whole_floor the windows of every room light the floor and the openings between rooms are passages, not light sources.",
+    inputSchema: S({ kitchen_id: KITCHEN, height: num("Ceiling height, cm."),
+      surroundings: {
+        type: ["object", "null"], additionalProperties: false, description: "The rest of the floor around the kitchen; null removes it.",
+        properties: {
+          walls: { type: "array", description: "Wall polygons, each a list of [x, y] corners in cm.", items: { type: "array", items: { type: "array", items: { type: "number" } } } },
+          windows: { type: "array", items: S({ id: str("Keep the id from include_surroundings when redrawing."), name: str("Name"), x: num("Left edge, cm"), y: num("Top edge, cm"), w: num("Size in x, cm"), h: num("Size in y, cm"), inner: { type: "string", enum: ["n", "e", "s", "w"], description: "The side facing into the house." }, sill: num("cm above the floor"), head: num("cm above the floor"), sashes: num("1–4") }, ["x", "y", "w", "h", "inner"]) },
+          openings: { type: "array", items: S({ id: str("Keep the id from include_surroundings when redrawing."), name: str("Name"), x: num("cm"), y: num("cm"), w: num("cm"), h: num("cm"), head: num("cm above the floor"), door: { type: "boolean" }, exterior: { type: "boolean", description: "An outside door." } }, ["x", "y", "w", "h"]) },
+          floors: { type: "array", description: "Floor areas, each a polygon of [x, y] corners; tile = a tiled floor.", items: S({ poly: { type: "array", items: { type: "array", items: { type: "number" } } }, tile: { type: "boolean" } }, ["poly"]) },
+          blocks: { type: "array", items: S({ kind: { type: "string", enum: ["box", "toilet"] }, name: str("What it is"), x: num("cm"), y: num("cm"), w: num("cm"), d: num("cm"), h: num("Height, cm") }, ["x", "y", "w", "d"]) },
+          rooms: { type: "array", description: "Room names written in the plan.", items: S({ name: str("Name"), x: num("cm"), y: num("cm"), size: num("Text size, default 12") }, ["name", "x", "y"]) },
+          stairs: { type: "array", description: "Stair areas, polygons.", items: { type: "array", items: { type: "array", items: { type: "number" } } } },
+          whole_floor: { type: "boolean", description: "The whole floor is drawn, every room with its windows." },
+        },
+      }, add_holes: { type: "array", items: S({ type: { type: "string", enum: ["window", "door", "opening"] }, wall: str("Wall letter"), from_left: num("cm"), width: num("cm"), sill: num("cm"), head: num("cm") }, ["type", "wall", "width"]) }, remove_holes: { type: "array", items: S({ wall: str("Wall letter"), from_left: num("cm, as get_kitchen gives it") }, ["wall", "from_left"]) } }, ["kitchen_id"]),
     async run(c, a) {
       const r = await rowFor(c, a.kitchen_id, true), d = parse(r);
       if (a.height) d.room.height = Math.max(200, Math.min(500, +a.height));
-      if ((a.add_holes?.length || a.remove_holes?.length) && (d.room.raw || !d.room.floor)) throw new ToolError("This room is an imported plan; its windows and doors are changed in Chopper's Room mode.");
+      if ((a.add_holes?.length || a.remove_holes?.length || a.surroundings !== undefined) && (d.room.raw || !d.room.floor)) throw new ToolError("This room is an imported plan; its windows and doors are changed in Chopper's Room mode.");
+      if (a.surroundings === null) delete (d.room as any).context;
+      else if (a.surroundings) (d.room as any).context = surroundingsFrom(a.surroundings);
       setRoomFrom(d);
       const ws = walls(), E = room.edgesOf(room.cleanFloor(d.room.floor || []));
       const fl = (h: any, w: Wall) => { const e = E[w.i]; const same = e.d[0] * w.right[0] + e.d[1] * w.right[1] > 0; return same ? h.t : w.L - h.t - h.w; };

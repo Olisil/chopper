@@ -72,4 +72,22 @@ describe("Chopper MCP", () => {
     const w = await call(KEY, "add_items", { kitchen_id: id, items: [{ key: "m_b_door", wall: "A", w: 55 }] });
     expect(w.out.warnings[0]).toMatch(/comes in/);
   });
+  it("draws the rest of the floor around the kitchen, and keeps it apart from the kitchen's own walls", async () => {
+    const id = (await call(KEY, "create_kitchen", { name: "Med våning", width: 400, depth: 300, holes: [{ type: "opening", wall: "D", width: 120 }] })).out.kitchen_id;
+    const g = await call(KEY, "get_kitchen", { kitchen_id: id, include_surroundings: true });
+    expect(g.out.room.surroundings).toBeNull();
+    expect(g.out.room.kitchen_outline).toHaveLength(4);
+    const S = { walls: [[[-310, -12], [-300, -12], [-300, 312], [-310, 312]]], windows: [{ id: "w-v", name: "Fönster väst", x: -310, y: 100, w: 10, h: 120, inner: "e" }],
+      openings: [{ x: -310, y: 250, w: 10, h: 40, door: true, exterior: true }], floors: [{ poly: [[-300, 0], [0, 0], [0, 300], [-300, 300]] }],
+      blocks: [{ name: "Kamin", x: -250, y: 20, w: 50, d: 50, h: 200 }], rooms: [{ name: "Vardagsrum", x: -150, y: 150 }], whole_floor: true };
+    const u = await call(KEY, "update_room", { kitchen_id: id, surroundings: S });
+    expect(u.err).toBeNull();
+    expect(u.out.room.surroundings).toEqual({ walls: 1, windows: 1, openings: 1, rooms: ["VARDAGSRUM"], whole_floor: true });
+    expect(u.out.room.walls.find((w: any) => w.wall === "D").holes).toHaveLength(1); // the kitchen's own opening, not the other room's window
+    const full = (await call(KEY, "get_kitchen", { kitchen_id: id, include_surroundings: true })).out.room.surroundings;
+    expect(full.windows[0]).toMatchObject({ id: "w-v", inner: "e", other: true });
+    expect(full.complete).toBe(true);
+    expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: { walls: [[[0, 0], [1, 1]]] } })).err).toMatch(/3–400 corners/);
+    expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: null })).out.room.surroundings).toBeUndefined();
+  });
 });
