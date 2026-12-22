@@ -91,8 +91,8 @@ export const MARKUP = (services) => `
       <div class="only-plan">
         <h2>Markerat</h2>
         <div id="props"></div>
-        <h2>Kontroller <span id="chk-sum" class="pill"></span></h2>
-        <ul id="chk-list"></ul>
+        <h2 class="chk-h"><button type="button" id="chk-toggle" class="chk-toggle" aria-expanded="true" aria-controls="chk-body"><svg class="chev" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Kontroller</button><span id="chk-sum" class="chk-sum"></span></h2>
+        <div id="chk-body"><ul id="chk-list"></ul><button type="button" class="z-tool chk-more" id="chk-more" hidden></button></div>
         <h2>Variant</h2>
         <div id="stats"></div>
         <h2>Stil</h2>

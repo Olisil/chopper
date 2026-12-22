@@ -1495,12 +1495,30 @@ function wireBuyList() {
   el.addEventListener('pointerup', () => { drag = null; });
 }
 
+// The checks panel folds away (only the counts show) and, open, lists the first few by severity until "Visa alla".
+const chkUI = (() => { try { return JSON.parse(localStorage.getItem('chopper.checks') || '{}'); } catch (e) { return {}; } })();
+const saveChkUI = () => { try { localStorage.setItem('chopper.checks', JSON.stringify(chkUI)); } catch (e) {} };
+const CHK_FEW = 4;
+const SEV_ORDER = {err: 0, warn: 1, info: 2, ok: 3};
+const SEV_ICON = {err: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5l7 12.5H1z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="#3a2a00" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="11.9" r="1" fill="#3a2a00"/></svg>',
+  ok: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.8 8.2l2.2 2.2 4.2-4.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  info: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M8 7.2v4" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="4.8" r="1" fill="#fff"/></svg>'};
 function renderChecks() {
   const L = checks.list, n = {err: 0, warn: 0};
   L.forEach(c => n[c.sev] !== undefined && n[c.sev]++);
-  $('chk-sum').textContent = n.err || n.warn ? `${n.err} fel · ${n.warn} varningar` : 'Inga fel';
-  $('chk-sum').className = 'pill ' + (n.err ? 'err' : n.warn ? 'warn' : 'ok');
-  $('chk-list').innerHTML = L.map((c, i) => `<li class="${c.sev}${focusCheck && focusCheck.title === c.title && focusCheck.text === c.text ? ' on' : ''}" data-i="${i}"><b>${esc(c.title)}</b><span>${esc(c.text)}</span></li>`).join('') || '<li class="ok"><b>Allt ser bra ut</b></li>';
+  const open = !chkUI.closed, all = !!chkUI.all;
+  $('chk-sum').innerHTML = n.err || n.warn
+    ? `${n.err ? `<span class="pill err" title="Fel">${SEV_ICON.err}${n.err} fel</span>` : ''}${n.warn ? `<span class="pill warn" title="Varningar">${SEV_ICON.warn}${n.warn} ${n.warn === 1 ? 'varning' : 'varningar'}</span>` : ''}`
+    : `<span class="pill ok">${SEV_ICON.ok}Inga fel</span>`;
+  $('chk-toggle').setAttribute('aria-expanded', open);
+  $('chk-body').hidden = !open;
+  const order = L.map((c, i) => [c, i]).sort((a, b) => (SEV_ORDER[a[0].sev] ?? 2) - (SEV_ORDER[b[0].sev] ?? 2) || a[1] - b[1]);
+  const shown = all ? order : order.slice(0, CHK_FEW);
+  $('chk-list').innerHTML = shown.map(([c, i]) => `<li class="${c.sev}${focusCheck && focusCheck.title === c.title && focusCheck.text === c.text ? ' on' : ''}" data-i="${i}"><i class="sev">${SEV_ICON[c.sev] || SEV_ICON.info}</i><b>${esc(c.title)}</b><span>${esc(c.text)}</span></li>`).join('') || `<li class="ok"><i class="sev">${SEV_ICON.ok}</i><b>Allt ser bra ut</b></li>`;
+  const more = $('chk-more');
+  more.hidden = order.length <= CHK_FEW;
+  more.textContent = all ? 'Visa färre' : `Visa alla ${order.length} (${order.length - CHK_FEW} till)`;
   $('stats').innerHTML = stats(V).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 function renderStylePanel() {
@@ -1861,6 +1879,8 @@ export async function start(root, ctx) {
   wireBuyList();
   $('cat-list').addEventListener('click', e => { const b = e.target.closest('.card'); if (b) addItem(b.dataset.key); });
   $('cat-list').addEventListener('dragstart', e => { const b = e.target.closest('.card'); if (b) e.dataTransfer.setData('text/kp', b.dataset.key); });
+  $('chk-toggle').addEventListener('click', () => { chkUI.closed = !chkUI.closed; saveChkUI(); renderChecks(); });
+  $('chk-more').addEventListener('click', () => { chkUI.all = !chkUI.all; saveChkUI(); renderChecks(); });
   $('chk-list').addEventListener('click', e => {
     const li = e.target.closest('li'); if (!li) return;
     const c = checks.list[+li.dataset.i]; if (!c) return;
