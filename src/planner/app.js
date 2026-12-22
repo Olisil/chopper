@@ -1585,7 +1585,7 @@ async function save() {
   const btn = $('save'); btn.disabled = true;
   try {
     const r = await store.saveProject({id: P.id, name: P.name, doc: docOf(), org: P.org || null});
-    P.id = r.id; P.where = 'cloud'; P.dirty = false; P.updated = r.updated; renderTop(); saveDraft();
+    P.id = r.id; P.where = 'cloud'; P.dirty = false; P.updated = P.remoteSeen = r.updated; renderTop(); saveDraft();
     toast(P.org ? `Sparat i ${orgName(P.org)}` : 'Sparat bland dina kök');
   } catch (e) {
     toast('Kunde inte spara: ' + e.message);
@@ -1673,7 +1673,7 @@ async function openSaved(id, {variant = null, keepMode = false, quiet = false} =
   try {
     const p = await store.loadProject(id);
     const keep = keepMode ? {...view} : null;
-    openProject({id: p.id, where: 'cloud', name: p.name, ...fromDoc(p.doc), share: p.share, org: p.org || null, readOnly: p.canEdit === false, updated: p.updated}, variant);
+    openProject({id: p.id, where: 'cloud', name: p.name, ...fromDoc(p.doc), share: p.share, org: p.org || null, readOnly: p.canEdit === false, updated: p.updated, remoteSeen: p.updated}, variant);
     if (keepMode) { if (keep) setView(keep); refresh(true); window.K3D?.sceneDirty?.(); } else setMode('2d');
     saveDraft();
     if (p.org) setSpace(p.org);
@@ -1686,15 +1686,30 @@ async function openSaved(id, {variant = null, keepMode = false, quiet = false} =
 // servern och inget är ändrat här.
 let watching = false;
 async function checkRemote() {
-  if (watching || !P?.id || P.dirty || document.hidden || document.getElementById('print-root') || $('modal').open || drag || scrub) return;
+  if (watching || !P?.id || P.where !== 'cloud' || document.hidden || document.getElementById('print-root') || $('modal').open || drag || scrub) return;
   watching = true;
   try {
     const list = await store.listProjects(P.org || null);
     const here = list.find(x => x.id === P.id);
-    if (here && P.updated && here.updated > P.updated) {
-      const ok = await openSaved(P.id, {variant: V?.id, keepMode: true, quiet: true});
-      if (ok) toast('Köket uppdaterades med ändringar som gjorts någon annanstans');
-    } else if (here && !P.updated) P.updated = here.updated;
+    // a draft from before the time was kept: fetch once to know what is on the server
+    const seen = P.remoteSeen || P.updated || 0;
+    if (here && here.updated > seen) {
+      if (!P.dirty) {
+        const ok = await openSaved(P.id, {variant: V?.id, keepMode: true, quiet: true});
+        if (ok && seen) toast('Köket uppdaterades med ändringar som gjorts någon annanstans');
+      } else {
+        // osparade ändringar här: ta in det som bara kan ändras utifrån (resten av våningen runt köket),
+        // så att en sparning härifrån inte skriver över det, och säg till om något annat också ändrats
+        const p = await store.loadProject(P.id);
+        P.remoteSeen = p.updated;
+        const theirs = JSON.stringify(p.doc.room?.context ?? null), mine = JSON.stringify(P.room?.context ?? null);
+        if (theirs !== mine && P.room && !P.room.raw && p.doc.room && !p.doc.room.raw) {
+          if (p.doc.room.context) P.room = {...P.room, context: p.doc.room.context}; else { const {context, ...rest} = P.room; P.room = rest; }
+          useRoom(); renderRoom(); refresh(true); window.K3D?.sceneDirty?.(); saveDraft();
+          toast('Resten av våningen runt köket uppdaterades. Dina osparade ändringar finns kvar.');
+        } else if (seen) toast('Köket har ändrats någon annanstans. Sparar du skrivs de ändringarna över.');
+      }
+    }
   } catch (e) { /* nästa gång */ }
   watching = false;
 }
@@ -1966,7 +1981,8 @@ export async function start(root, ctx) {
   if (!P) {
     try {
       const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
-      if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; if (P.org) P.readOnly = !!orgOf(P.org) && !canEditIn(P.org); startMode = d.mode || '2d'; renderTop(); }
+      if (d && d.P && d.P.room && d.P.id && d.P.where === 'cloud' && !d.P.dirty && await openSaved(d.P.id, {variant: d.variant, quiet: true})) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } startMode = d.mode || '2d'; }
+      else if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; if (P.org) P.readOnly = !!orgOf(P.org) && !canEditIn(P.org); startMode = d.mode || '2d'; renderTop(); }
     } catch (e) { console.error('Utkastet gick inte att öppna', e); P = null; V = null; }
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
