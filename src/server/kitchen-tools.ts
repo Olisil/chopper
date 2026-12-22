@@ -460,8 +460,12 @@ export const TOOLS: Tool[] = [
       const r = await rowFor(c, a.kitchen_id, true), d = parse(r);
       if (a.height) d.room.height = Math.max(200, Math.min(500, +a.height));
       if ((a.add_holes?.length || a.remove_holes?.length || a.surroundings !== undefined) && (d.room.raw || !d.room.floor)) throw new ToolError("This room is an imported plan; its windows and doors are changed in Chopper's Room mode.");
-      if (a.surroundings === null) delete (d.room as any).context;
-      else if (a.surroundings) (d.room as any).context = surroundingsFrom(a.surroundings);
+      // some clients send an object argument as JSON text; anything else that isn't an object is refused, never saved as empty
+      let sur = a.surroundings;
+      if (typeof sur === "string") { try { sur = JSON.parse(sur); } catch { throw new ToolError("surroundings must be an object (or null to remove them)."); } }
+      if (sur !== undefined && sur !== null && (typeof sur !== "object" || Array.isArray(sur))) throw new ToolError("surroundings must be an object (or null to remove them).");
+      if (sur === null) delete (d.room as any).context;
+      else if (sur) (d.room as any).context = surroundingsFrom(sur);
       setRoomFrom(d);
       const ws = walls(), E = room.edgesOf(room.cleanFloor(d.room.floor || []));
       const fl = (h: any, w: Wall) => { const e = E[w.i]; const same = e.d[0] * w.right[0] + e.d[1] * w.right[1] > 0; return same ? h.t : w.L - h.t - h.w; };

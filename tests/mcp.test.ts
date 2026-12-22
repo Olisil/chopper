@@ -88,6 +88,10 @@ describe("Chopper MCP", () => {
     expect(full.windows[0]).toMatchObject({ id: "w-v", inner: "e", other: true });
     expect(full.complete).toBe(true);
     expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: { walls: [[[0, 0], [1, 1]]] } })).err).toMatch(/3–400 corners/);
+    // sent as JSON text by some clients: read the same way; anything else is refused and nothing is lost
+    expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: JSON.stringify(S) })).out.room.surroundings.walls).toBe(1);
+    expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: 5 })).err).toMatch(/must be an object/);
+    expect((await call(KEY, "get_kitchen", { kitchen_id: id })).out.room.surroundings.walls).toBe(1);
     expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: null })).out.room.surroundings).toBeUndefined();
   });
 });
