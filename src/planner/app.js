@@ -1815,7 +1815,7 @@ async function shareDialog() {
 export function openModal(title, html, buttons) {
   const m = $('modal');
   if (m.open) m.close();
-  m.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="mbody">${html}</div><div class="row end">${buttons.map(([t], i) => `<button class="z-btn ${i === buttons.length - 1 ? 'z-btn-primary' : 'z-btn-secondary'}" value="${i}">${esc(t)}</button>`).join('')}</div></form>`;
+  m.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="mbody">${html}</div><div class="row end">${buttons.map(([t, f], i) => `<button class="z-btn ${i === buttons.length - 1 ? 'z-btn-primary' : 'z-btn-secondary'}" value="${i}"${f ? '' : ' formnovalidate'}>${esc(t)}</button>`).join('')}</div></form>`;
   m.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const i = +(e.submitter?.value ?? buttons.length - 1); m.close(); const f = buttons[i]?.[1]; if (f) f(m); });
   m.showModal();
 }
@@ -1906,7 +1906,7 @@ export async function start(root, ctx) {
     if (a.dataset.open) { if (a.dataset.open !== P.id) confirmLeave(() => openSaved(a.dataset.open)); return; }
     ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog, share: shareDialog, move: moveDialog, orgs: () => openOrgs(), print: printDialog, claude: () => connectDialog({openModal, toast, esc})})[a.dataset.act]?.();
   });
-  $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc}));
+  $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc, orgs: ORGS}));
   $('save').addEventListener('click', () => save());
   $('print').addEventListener('click', () => printDialog());
   $('share').addEventListener('click', shareDialog);

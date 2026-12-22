@@ -27,7 +27,21 @@ export interface Scope {
   owner: string;
   org: string | null;
 }
+/** One person's use of Chopper: when first and last seen (web or Claude), and the kitchens they have made. */
+export interface Usage {
+  first: number | null;
+  last: number | null;
+  last_web: number | null;
+  last_mcp: number | null;
+  kitchens: number;
+  kitchen_updated: number | null;
+}
+
 export interface Store {
+  /** Notes that a person used Chopper now (web app or Claude through MCP). */
+  touch(user: string, now: number, via: "web" | "mcp"): Promise<void>;
+  /** Use of Chopper by person id, for everyone who has used it or made a kitchen. */
+  usage(): Promise<Record<string, Usage>>;
   addVersion(v: Version): Promise<void>;
   /** Newest first, without the documents. */
   versions(project: string): Promise<VersionMeta[]>;
@@ -61,13 +75,34 @@ export interface D1 {
 
 const SCHEMA =
   "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, share TEXT UNIQUE, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner, updated DESC); " +
-  "CREATE TABLE IF NOT EXISTS versions (id TEXT PRIMARY KEY, project TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, saved INTEGER NOT NULL, reason TEXT NOT NULL); CREATE INDEX IF NOT EXISTS versions_project ON versions (project, saved DESC); CREATE INDEX IF NOT EXISTS versions_owner ON versions (owner, reason, saved DESC);";
+  "CREATE TABLE IF NOT EXISTS versions (id TEXT PRIMARY KEY, project TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, saved INTEGER NOT NULL, reason TEXT NOT NULL); CREATE INDEX IF NOT EXISTS versions_project ON versions (project, saved DESC); CREATE INDEX IF NOT EXISTS versions_owner ON versions (owner, reason, saved DESC); " +
+  "CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, via TEXT NOT NULL DEFAULT 'web', last_web INTEGER, last_mcp INTEGER);";
 
 export function d1Store(db: D1): Store {
   // The migration creates the table on deploy; this is a safety net if it has not run.
   let ready: Promise<unknown> | null = null;
   const init = () => (ready ??= db.exec(SCHEMA.replace(/; /g, ";\n")).catch(() => null));
   return {
+    async touch(user, now, via) {
+      await init();
+      const col = via === "mcp" ? "last_mcp" : "last_web";
+      await db.prepare(`INSERT INTO seen (user_id, first, last, via, ${col}) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id) DO UPDATE SET last = excluded.last, via = excluded.via, ${col} = excluded.last`).bind(user, now, now, via, now).run();
+    },
+    async usage() {
+      await init();
+      const out: Record<string, Usage> = {};
+      const blank = (): Usage => ({ first: null, last: null, last_web: null, last_mcp: null, kitchens: 0, kitchen_updated: null });
+      const s = await db.prepare("SELECT user_id, first, last, last_web, last_mcp FROM seen").all<{ user_id: string; first: number; last: number; last_web: number | null; last_mcp: number | null }>();
+      for (const r of s.results) out[r.user_id] = { ...blank(), first: r.first, last: r.last, last_web: r.last_web, last_mcp: r.last_mcp };
+      const k = await db.prepare("SELECT owner, COUNT(*) AS n, MAX(updated) AS u, MIN(created) AS c FROM projects GROUP BY owner").all<{ owner: string; n: number; u: number; c: number }>();
+      for (const r of k.results) {
+        const o = (out[r.owner] ??= blank());
+        o.kitchens = r.n; o.kitchen_updated = r.u;
+        if (o.first === null || r.c < o.first) o.first = r.c;
+      }
+      return out;
+    },
     async addVersion(v) {
       await init();
       await db.prepare("INSERT INTO versions (id, project, owner, org, name, doc, saved, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(v.id, v.project, v.owner, v.org, v.name, v.doc, v.saved, v.reason).run();
@@ -141,7 +176,25 @@ export function memoryStore(): Store {
   const vers: Version[] = [];
   const meta = ({ doc, owner: _o, org: _g, ...m }: Version): VersionMeta => ({ ...m, size: doc.length });
   const inScope = (x: { owner: string; org: string | null }, s: Scope) => (s.org ? x.org === s.org : x.owner === s.owner && !x.org);
+  const seen = new Map<string, { first: number; last: number; last_web: number | null; last_mcp: number | null }>();
   return {
+    async touch(user, now, via) {
+      const s = seen.get(user) ?? { first: now, last: now, last_web: null, last_mcp: null };
+      s.last = now;
+      if (via === "mcp") s.last_mcp = now; else s.last_web = now;
+      seen.set(user, s);
+    },
+    async usage() {
+      const out: Record<string, Usage> = {};
+      for (const [u, s] of seen) out[u] = { ...s, kitchens: 0, kitchen_updated: null };
+      for (const r of rows.values()) {
+        const o = (out[r.owner] ??= { first: null, last: null, last_web: null, last_mcp: null, kitchens: 0, kitchen_updated: null });
+        o.kitchens++;
+        o.kitchen_updated = Math.max(o.kitchen_updated ?? 0, r.updated);
+        if (o.first === null || r.created < o.first) o.first = r.created;
+      }
+      return out;
+    },
     async addVersion(v) {
       vers.push({ ...v });
     },

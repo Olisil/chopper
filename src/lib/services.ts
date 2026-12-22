@@ -96,10 +96,14 @@ export async function listPeople(): Promise<{ members: Member[]; invites: Invite
   if (DEV_MODE) return devPeople;
   return probe("services/chopper/members");
 }
-export async function invitePerson(email: string, role: Role): Promise<{ granted: boolean; members: Member[]; invites: Invite[] }> {
+/** mail: "sent", "failed", or "off" when Probe has no mail service. Older Probe versions leave it out. */
+export async function invitePerson(email: string, role: Role): Promise<{ granted: boolean; mail?: "sent" | "failed" | "off"; members: Member[]; invites: Invite[] }> {
   if (DEV_MODE) {
-    devPeople = { ...devPeople, invites: [{ id: "i" + Date.now(), email, role, created: Date.now() }, ...devPeople.invites] };
-    return { granted: false, ...devPeople };
+    const known = email.startsWith("anna@");
+    devPeople = known
+      ? { ...devPeople, members: [...devPeople.members.filter((m) => m.email !== email), { user_id: "u2", role, email, name: "Anna", image_url: null, created: Date.now() }] }
+      : { ...devPeople, invites: [{ id: "i" + Date.now(), email, role, created: Date.now() }, ...devPeople.invites.filter((i) => i.email !== email)] };
+    return { granted: known, mail: "sent", ...devPeople };
   }
   return probe("services/chopper/members", { method: "POST", body: JSON.stringify({ email, role }) });
 }

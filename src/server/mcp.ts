@@ -3,7 +3,7 @@
 // (…/api/mcp/ck_…) for apps that only take an address, such as Claude's custom connectors.
 import { TOOLS, ToolError, type Ctx } from "./kitchen-tools";
 import type { Store } from "./store";
-import type { Who } from "./api";
+import { noteUse, type Who } from "./api";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, content-type, mcp-protocol-version, mcp-session-id, accept", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Max-Age": "86400" };
@@ -61,6 +61,7 @@ export async function serveMcp(request: Request, deps: McpDeps, pathKey?: string
   let who: Who | null = null;
   try { who = key ? await deps.who(key) : null; } catch { return json(rpcError(null, -32002, "Chopper couldn't check the key just now."), 503); }
   if (!who) return json(rpcError(null, -32001, "Unknown or removed key. Make a new one in Chopper: kitchen menu → Koppla till Claude."), 401, { "WWW-Authenticate": 'Bearer realm="Chopper"' });
+  if (who.role) await noteUse(deps.store, who.id, (deps.now ?? Date.now)(), "mcp");
   const ctx: Ctx | null = who.role ? { store: deps.store, who, base: deps.base, now: deps.now ?? Date.now } : null;
   const whyNot = "The person behind this key no longer has access to Chopper.";
   let body: unknown;

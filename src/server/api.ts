@@ -38,6 +38,16 @@ const H = { "content-type": "application/json; charset=utf-8", "cache-control": 
 const send = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: H });
 const fail = (status: number, error: string) => send(status, { error });
 
+// Notes each person's use at most every five minutes per worker, so reading the people list costs little.
+const touched = new Map<string, number>();
+export async function noteUse(store: Store, user: string, now: number, via: "web" | "mcp") {
+  const k = `${via}:${user}`;
+  if (now - (touched.get(k) ?? 0) < 5 * 60_000) return;
+  touched.set(k, now);
+  if (touched.size > 5000) touched.clear();
+  await store.touch(user, now, via).catch(() => null);
+}
+
 const rid = (n = 16) => {
   const b = new Uint8Array(n);
   crypto.getRandomValues(b);
@@ -98,6 +108,13 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
   const canWrite = (r: Row) => (r.org ? roleIn(r.org) === "owner" || roleIn(r.org) === "pro" : r.owner === user);
   const scopeOf = (org: string | null): Scope => ({ owner: user, org });
   const orgParam = url.searchParams.get("org") || null;
+  await noteUse(store, user, now(), "web");
+
+  // For the people admin: when each person last used Chopper, and how many kitchens they have made.
+  if (parts[0] === "usage" && parts.length === 1 && method === "GET") {
+    if (who.role !== "admin") return fail(403, "Bara administratörer ser hur Chopper används");
+    return send(200, { users: await store.usage() });
+  }
 
   if (parts[0] === "shared" && parts.length === 2 && method === "GET") {
     const r = await store.byShare(parts[1]);

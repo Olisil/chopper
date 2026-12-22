@@ -121,3 +121,9 @@ export async function listTrash(org: string | null = null): Promise<{ id: string
 export async function restoreTrash(vid: string): Promise<{ id: string }> {
   return api(`trash/${encodeURIComponent(vid)}/restore`, { method: "POST" });
 }
+
+/** For admins: when each person last used Chopper (web or Claude) and how many kitchens they have made, by person id. */
+export interface Usage { first: number | null; last: number | null; last_web: number | null; last_mcp: number | null; kitchens: number; kitchen_updated: number | null }
+export async function getUsage(): Promise<Record<string, Usage>> {
+  return (await api<{ users: Record<string, Usage> }>("usage")).users;
+}
