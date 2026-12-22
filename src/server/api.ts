@@ -19,11 +19,16 @@
  * Backups are made automatically: the state before each save that changes the kitchen, before a
  * restore, and when a kitchen is deleted. The newest KEEP_VERSIONS of each kitchen are kept.
  *
+ * Company kitchens: GET projects?org=<id>, POST projects with { org }, GET trash?org=<id>, and
+ *   POST   api/projects/:id/move   { org: "<id>" | null }   to a company, or to your own kitchens
+ * A company's owner and Pro members edit its kitchens; Basic members only view them (canEdit: false).
+ *
  * Everything but health needs `Authorization: Bearer <Clerk session token>` from someone with access to
- * Chopper (Probe decides who has it). Rows are only ever read or changed for their owner. Writes need a bearer token, which a cross-site form
+ * Chopper (Probe decides who has it, and which companies they are in). A person's own kitchens are only
+ * read or changed by them; a company's by its people, as their role allows. Writes need a bearer token, which a cross-site form
  * can't send, so no separate CSRF check is needed.
  */
-import type { Store } from "./store";
+import type { Row, Scope, Store } from "./store";
 
 export const MAX_DOC = 1_000_000; // bytes of JSON per kitchen
 export const MAX_PROJECTS = 200; // per user
@@ -39,17 +44,24 @@ const rid = (n = 16) => {
   return Array.from(b, (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
 };
 
+export type OrgRole = "owner" | "pro" | "basic";
+export interface Who {
+  id: string;
+  role: "admin" | "member" | null;
+  /** Companies the person is in, by id, with their role there (from Probe). */
+  orgs?: Record<string, { name: string; role: OrgRole }>;
+}
 export interface Deps {
   store: Store | null;
-  /** The signed-in person and their role in Chopper (null role: signed in but no access), or null. */
-  user(request: Request): Promise<{ id: string; role: "admin" | "member" | null } | null>;
+  /** The signed-in person, their role in Chopper (null role: signed in but no access) and their companies, or null. */
+  user(request: Request): Promise<Who | null>;
   now?: () => number;
 }
 
-async function readBody(request: Request): Promise<{ name: string; doc: string } | string> {
+async function readBody(request: Request): Promise<{ name: string; doc: string; org: string | null } | string> {
   const text = await request.text();
   if (text.length > MAX_DOC + 2000) return "Köket är för stort för att sparas";
-  let o: { name?: unknown; doc?: unknown };
+  let o: { name?: unknown; doc?: unknown; org?: unknown };
   try {
     o = JSON.parse(text);
   } catch {
@@ -61,7 +73,7 @@ async function readBody(request: Request): Promise<{ name: string; doc: string }
   if (!d || typeof d !== "object" || !d.room || !Array.isArray(d.variants)) return "Köket saknar rum eller varianter";
   const doc = JSON.stringify(d);
   if (doc.length > MAX_DOC) return "Köket är för stort för att sparas";
-  return { name, doc };
+  return { name, doc, org: typeof o.org === "string" && o.org ? o.org : null };
 }
 
 export async function handleApi(request: Request, deps: Deps): Promise<Response | null> {
@@ -80,6 +92,12 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
   if (!who) return fail(401, "Logga in för att använda Chopper");
   if (!who.role) return fail(403, "Du har inte tillgång till Chopper");
   const user = who.id;
+  const orgs = who.orgs ?? {};
+  const roleIn = (org: string | null) => (org ? orgs[org]?.role ?? null : null);
+  const canRead = (r: Row) => (r.org ? !!roleIn(r.org) : r.owner === user);
+  const canWrite = (r: Row) => (r.org ? roleIn(r.org) === "owner" || roleIn(r.org) === "pro" : r.owner === user);
+  const scopeOf = (org: string | null): Scope => ({ owner: user, org });
+  const orgParam = url.searchParams.get("org") || null;
 
   if (parts[0] === "shared" && parts.length === 2 && method === "GET") {
     const r = await store.byShare(parts[1]);
@@ -87,23 +105,25 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
     return send(200, { name: r.name, doc: JSON.parse(r.doc), updated: r.updated });
   }
 
-  const backup = async (r: { id: string; name: string; doc: string; updated: number }, reason: "save" | "restore" | "delete") => {
-    await store.addVersion({ id: rid(16), project: r.id, owner: user, name: r.name, doc: r.doc, saved: reason === "delete" ? now() : r.updated, reason });
-    await store.prune(r.id, user, KEEP_VERSIONS);
+  const backup = async (r: Row, reason: "save" | "restore" | "delete") => {
+    await store.addVersion({ id: rid(16), project: r.id, owner: user, org: r.org, name: r.name, doc: r.doc, saved: reason === "delete" ? now() : r.updated, reason });
+    await store.prune(r.id, KEEP_VERSIONS);
   };
 
   if (parts[0] === "trash") {
+    if (orgParam && !roleIn(orgParam)) return fail(404, "Företaget finns inte");
     if (parts.length === 1 && method === "GET") {
-      const list = await store.trash(user);
+      const list = await store.trash(scopeOf(orgParam));
       return send(200, { deleted: list.map((v) => ({ id: v.id, project: v.project, name: v.name, saved: v.saved })) });
     }
     if (parts.length === 3 && parts[2] === "restore" && method === "POST") {
       const v = await store.version(parts[1]);
-      if (!v || v.owner !== user || v.reason !== "delete") return fail(404, "Det borttagna köket finns inte");
-      if ((await store.count(user)) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök per konto`);
+      const ok = v && v.reason === "delete" && (v.org ? ["owner", "pro"].includes(roleIn(v.org) ?? "") : v.owner === user);
+      if (!v || !ok) return fail(404, "Det borttagna köket finns inte");
+      if ((await store.count(scopeOf(v.org))) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök`);
       const t = now();
       const id = (await store.get(v.project)) ? rid(14) : v.project;
-      await store.insert({ id, owner: user, name: v.name, doc: v.doc, share: null, created: t, updated: t });
+      await store.insert({ id, owner: user, org: v.org, name: v.name, doc: v.doc, share: null, created: t, updated: t });
       return send(200, { id });
     }
     return fail(404, "Okänd adress");
@@ -113,67 +133,85 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
 
   if (parts.length === 1) {
     if (method === "GET") {
-      const list = await store.list(user);
-      return send(200, { projects: list.map((r) => ({ id: r.id, name: r.name, updated: r.updated, shared: !!r.share })) });
+      if (orgParam && !roleIn(orgParam)) return fail(404, "Företaget finns inte");
+      const list = await store.list(scopeOf(orgParam));
+      const edit = orgParam ? ["owner", "pro"].includes(roleIn(orgParam) ?? "") : true;
+      return send(200, { projects: list.map((r) => ({ id: r.id, name: r.name, updated: r.updated, shared: !!r.share, org: r.org, canEdit: edit })) });
     }
     if (method === "POST") {
       const b = await readBody(request);
       if (typeof b === "string") return fail(400, b);
-      if ((await store.count(user)) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök per konto`);
+      if (b.org && !["owner", "pro"].includes(roleIn(b.org) ?? "")) return fail(403, "Du kan bara titta på företagets kök");
+      if ((await store.count(scopeOf(b.org))) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök`);
       const t = now();
       const id = rid(14);
-      await store.insert({ id, owner: user, name: b.name, doc: b.doc, share: null, created: t, updated: t });
+      await store.insert({ id, owner: user, org: b.org, name: b.name, doc: b.doc, share: null, created: t, updated: t });
       return send(201, { id, updated: t });
     }
     return fail(405, "Metoden stöds inte");
   }
 
   const row = await store.get(parts[1]);
-  if (!row || row.owner !== user) return fail(404, "Köket finns inte");
+  if (!row || !canRead(row)) return fail(404, "Köket finns inte");
+  const readOnly = () => fail(403, "Du kan bara titta på det här köket");
 
   if (parts.length === 2) {
-    if (method === "GET") return send(200, { id: row.id, name: row.name, doc: JSON.parse(row.doc), updated: row.updated, share: row.share });
+    if (method === "GET") return send(200, { id: row.id, name: row.name, doc: JSON.parse(row.doc), updated: row.updated, share: canWrite(row) ? row.share : null, org: row.org, canEdit: canWrite(row) });
+    if (!canWrite(row)) return readOnly();
     if (method === "PUT") {
       const b = await readBody(request);
       if (typeof b === "string") return fail(400, b);
       const t = now();
       if (row.doc !== b.doc) await backup(row, "save");
-      await store.update(row.id, user, { name: b.name, doc: b.doc, updated: t });
+      await store.update(row.id, { name: b.name, doc: b.doc, updated: t });
       return send(200, { updated: t });
     }
     if (method === "DELETE") {
       await backup(row, "delete");
-      await store.remove(row.id, user);
+      await store.remove(row.id);
       return send(200, { ok: true });
     }
     return fail(405, "Metoden stöds inte");
   }
 
+  if (parts.length === 3 && parts[2] === "move" && method === "POST") {
+    if (!canWrite(row)) return readOnly();
+    const b = (await request.json().catch(() => ({}))) as { org?: unknown };
+    const to = typeof b.org === "string" && b.org ? b.org : null;
+    if (to && !["owner", "pro"].includes(roleIn(to) ?? "")) return fail(403, "Du kan bara flytta kök till företag där du är ägare eller Pro");
+    if (to === row.org && (to || row.owner === user)) return send(200, { ok: true, org: to });
+    if ((await store.count(scopeOf(to))) >= MAX_PROJECTS) return fail(409, `Högst ${MAX_PROJECTS} kök`);
+    await store.move(row.id, { owner: user, org: to });
+    return send(200, { ok: true, org: to });
+  }
+
   if (parts[2] === "versions") {
     if (parts.length === 3 && method === "GET") {
-      const list = await store.versions(row.id, user);
+      const list = await store.versions(row.id);
       return send(200, { versions: list.map((v) => ({ id: v.id, name: v.name, saved: v.saved, reason: v.reason, size: v.size })) });
     }
     const v = parts[3] ? await store.version(parts[3]) : null;
-    if (!v || v.owner !== user || v.project !== row.id) return fail(404, "Versionen finns inte");
+    if (!v || v.project !== row.id) return fail(404, "Versionen finns inte");
     if (parts.length === 4 && method === "GET") return send(200, { id: v.id, name: v.name, doc: JSON.parse(v.doc), saved: v.saved });
     if (parts.length === 5 && parts[4] === "restore" && method === "POST") {
+      if (!canWrite(row)) return readOnly();
       await backup(row, "restore");
       const t = now();
-      await store.update(row.id, user, { name: v.name, doc: v.doc, updated: t });
+      await store.update(row.id, { name: v.name, doc: v.doc, updated: t });
       return send(200, { updated: t });
     }
     return fail(404, "Okänd adress");
   }
 
   if (parts.length === 3 && parts[2] === "share") {
+    if (!canWrite(row)) return readOnly();
     if (method === "POST") {
       const token = row.share || rid(22);
-      if (!row.share) await store.update(row.id, user, { share: token });
+      if (!row.share) await store.update(row.id, { share: token });
       return send(200, { token });
     }
     if (method === "DELETE") {
-      await store.update(row.id, user, { share: null });
+      await store.update(row.id, { share: null });
       return send(200, { ok: true });
     }
   }

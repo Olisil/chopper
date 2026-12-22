@@ -8,7 +8,11 @@ const deps = {
   store,
   user: async (r: Request) => {
     const u = r.headers.get("x-user");
-    return u ? { id: u, role: u === "nobody" ? null : ("member" as const) } : null;
+    // Company "acme": anna owns it, bo is Pro, cia is Basic; dag is not in it.
+    const orgs: Record<string, Record<string, { name: string; role: "owner" | "pro" | "basic" }>> = {
+      anna: { acme: { name: "Acme", role: "owner" } }, bo: { acme: { name: "Acme", role: "pro" } }, cia: { acme: { name: "Acme", role: "basic" } },
+    };
+    return u ? { id: u, role: u === "nobody" ? null : ("member" as const), orgs: orgs[u] ?? {} } : null;
   },
 };
 const call = async (method: string, path: string, user: string | null, body?: unknown) => {
@@ -129,5 +133,47 @@ describe("access from Probe", () => {
     expect(calls).toBe(1);
     expect(await chopperRole("t", "u2", probe("admin", "someone-else"), 1000)).toBeNull();
     expect(await chopperRole("t", "u3", (async () => new Response("", { status: 401 })) as unknown as typeof fetch, 1000)).toBeNull();
+  });
+  it("reads the companies someone is in from Probe's answer", async () => {
+    const { chopperAccess } = await import("../src/server/access");
+    const probe = (async () => new Response(JSON.stringify({ user: { id: "u9" }, services: { chopper: "member" }, orgs: [{ id: "o1", name: "Acme", role: "basic" }, { id: "o2", name: "Bad", role: "god" }] }), { status: 200 })) as unknown as typeof fetch;
+    expect(await chopperAccess("t", "u9", probe, 5000)).toEqual({ role: "member", orgs: { o1: { name: "Acme", role: "basic" } } });
+  });
+});
+
+describe("company kitchens", () => {
+  it("are seen by the company's people, edited by owner and Pro, only viewed by Basic", async () => {
+    const c = await call("POST", "projects", "bo", { name: "Showroom", doc, org: "acme" });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+    expect((await call("POST", "projects", "cia", { name: "x", doc, org: "acme" })).status).toBe(403);
+    expect((await call("POST", "projects", "dag", { name: "x", doc, org: "acme" })).status).toBe(403);
+    for (const u of ["anna", "bo", "cia"]) expect((await call("GET", "projects?org=acme", u)).body.projects.map((p: any) => p.id)).toContain(id);
+    expect((await call("GET", "projects?org=acme", "dag")).status).toBe(404);
+    expect((await call("GET", "projects", "bo")).body.projects.map((p: any) => p.id)).not.toContain(id); // not among bo's own
+    expect((await call("GET", `projects/${id}`, "cia")).body.canEdit).toBe(false);
+    expect((await call("GET", `projects/${id}`, "anna")).body.canEdit).toBe(true);
+    expect((await call("GET", `projects/${id}`, "dag")).status).toBe(404);
+    expect((await call("PUT", `projects/${id}`, "cia", { name: "x", doc })).status).toBe(403);
+    expect((await call("PUT", `projects/${id}`, "anna", { name: "Showroom 2", doc })).status).toBe(200);
+    expect((await call("POST", `projects/${id}/share`, "cia")).status).toBe(403);
+    expect((await call("GET", `projects/${id}/versions`, "cia")).status).toBe(200);
+  });
+  it("move between your own kitchens and a company, and come back from the company's trash", async () => {
+    const own = (await call("POST", "projects", "cia", { name: "Mitt kök", doc })).body.id as string;
+    expect((await call("POST", `projects/${own}/move`, "cia", { org: "acme" })).status).toBe(403); // Basic can't add to the company
+    const mine = (await call("POST", "projects", "anna", { name: "Annas", doc })).body.id as string;
+    expect((await call("POST", `projects/${mine}/move`, "anna", { org: "acme" })).status).toBe(200);
+    expect((await call("GET", "projects", "anna")).body.projects.map((p: any) => p.id)).not.toContain(mine);
+    expect((await call("GET", "projects?org=acme", "cia")).body.projects.map((p: any) => p.id)).toContain(mine);
+    expect((await call("DELETE", `projects/${mine}`, "bo")).status).toBe(200);
+    const trash = (await call("GET", "trash?org=acme", "cia")).body.deleted;
+    const v = trash.find((x: any) => x.project === mine);
+    expect(v).toBeTruthy();
+    expect((await call("POST", `trash/${v.id}/restore`, "cia")).status).toBe(404);
+    expect((await call("POST", `trash/${v.id}/restore`, "bo")).status).toBe(200);
+    expect((await call("GET", "projects?org=acme", "anna")).body.projects.map((p: any) => p.id)).toContain(mine);
+    expect((await call("POST", `projects/${mine}/move`, "bo", { org: null })).status).toBe(200);
+    expect((await call("GET", "projects", "bo")).body.projects.map((p: any) => p.id)).toContain(mine);
   });
 });

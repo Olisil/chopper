@@ -2,6 +2,8 @@
 export interface Row {
   id: string;
   owner: string;
+  /** The company (in Probe) the kitchen belongs to, or null for the owner's own kitchen. */
+  org: string | null;
   name: string;
   doc: string;
   share: string | null;
@@ -13,28 +15,36 @@ export interface Version {
   id: string;
   project: string;
   owner: string;
+  org: string | null;
   name: string;
   doc: string;
   saved: number;
   reason: "save" | "restore" | "delete";
 }
-export type VersionMeta = Omit<Version, "doc" | "owner"> & { size: number };
+export type VersionMeta = Omit<Version, "doc" | "owner" | "org"> & { size: number };
+/** Whose kitchens: a person's own (org null) or a company's. */
+export interface Scope {
+  owner: string;
+  org: string | null;
+}
 export interface Store {
   addVersion(v: Version): Promise<void>;
   /** Newest first, without the documents. */
-  versions(project: string, owner: string): Promise<VersionMeta[]>;
+  versions(project: string): Promise<VersionMeta[]>;
   version(id: string): Promise<Version | null>;
   /** Removes all but the newest `keep` backups of a kitchen. */
-  prune(project: string, owner: string, keep: number): Promise<void>;
-  /** The last backup of each deleted kitchen, newest first. */
-  trash(owner: string): Promise<VersionMeta[]>;
-  list(owner: string): Promise<Omit<Row, "doc" | "owner" | "created">[]>;
-  count(owner: string): Promise<number>;
+  prune(project: string, keep: number): Promise<void>;
+  /** The last backup of each deleted kitchen in the scope, newest first. */
+  trash(scope: Scope): Promise<VersionMeta[]>;
+  list(scope: Scope): Promise<(Omit<Row, "doc" | "created"> & { owner: string })[]>;
+  count(scope: Scope): Promise<number>;
   get(id: string): Promise<Row | null>;
   byShare(token: string): Promise<Row | null>;
   insert(r: Row): Promise<void>;
-  update(id: string, owner: string, patch: Partial<Pick<Row, "name" | "doc" | "share" | "updated">>): Promise<boolean>;
-  remove(id: string, owner: string): Promise<boolean>;
+  update(id: string, patch: Partial<Pick<Row, "name" | "doc" | "share" | "updated">>): Promise<boolean>;
+  remove(id: string): Promise<boolean>;
+  /** Moves a kitchen and its backups to another scope (a company, or a person's own). */
+  move(id: string, to: Scope): Promise<void>;
 }
 
 /* Minimal D1 types (the binding Webflow Cloud provides as env.DB). */
@@ -60,34 +70,37 @@ export function d1Store(db: D1): Store {
   return {
     async addVersion(v) {
       await init();
-      await db.prepare("INSERT INTO versions (id, project, owner, name, doc, saved, reason) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(v.id, v.project, v.owner, v.name, v.doc, v.saved, v.reason).run();
+      await db.prepare("INSERT INTO versions (id, project, owner, org, name, doc, saved, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(v.id, v.project, v.owner, v.org, v.name, v.doc, v.saved, v.reason).run();
     },
-    async versions(project, owner) {
+    async versions(project) {
       await init();
-      const r = await db.prepare("SELECT id, project, name, saved, reason, LENGTH(doc) AS size FROM versions WHERE project = ? AND owner = ? ORDER BY saved DESC LIMIT 200").bind(project, owner).all<VersionMeta>();
+      const r = await db.prepare("SELECT id, project, name, saved, reason, LENGTH(doc) AS size FROM versions WHERE project = ? ORDER BY saved DESC LIMIT 200").bind(project).all<VersionMeta>();
       return r.results;
     },
     async version(id) {
       await init();
       return db.prepare("SELECT * FROM versions WHERE id = ?").bind(id).first<Version>();
     },
-    async prune(project, owner, keep) {
+    async prune(project, keep) {
       await init();
-      await db.prepare("DELETE FROM versions WHERE project = ? AND owner = ? AND id NOT IN (SELECT id FROM versions WHERE project = ? AND owner = ? ORDER BY saved DESC LIMIT ?)").bind(project, owner, project, owner, keep).run();
+      await db.prepare("DELETE FROM versions WHERE project = ? AND id NOT IN (SELECT id FROM versions WHERE project = ? ORDER BY saved DESC LIMIT ?)").bind(project, project, keep).run();
     },
-    async trash(owner) {
+    async trash(scope) {
       await init();
-      const r = await db.prepare("SELECT v.id, v.project, v.name, v.saved, v.reason, LENGTH(v.doc) AS size FROM versions v WHERE v.owner = ? AND v.reason = 'delete' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = v.project) ORDER BY v.saved DESC LIMIT 100").bind(owner).all<VersionMeta>();
+      const where = scope.org ? "v.org = ?" : "v.owner = ? AND v.org IS NULL";
+      const r = await db.prepare(`SELECT v.id, v.project, v.name, v.saved, v.reason, LENGTH(v.doc) AS size FROM versions v WHERE ${where} AND v.reason = 'delete' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = v.project) ORDER BY v.saved DESC LIMIT 100`).bind(scope.org ?? scope.owner).all<VersionMeta>();
       return r.results;
     },
-    async list(owner) {
+    async list(scope) {
       await init();
-      const r = await db.prepare("SELECT id, name, share, updated FROM projects WHERE owner = ? ORDER BY updated DESC LIMIT 500").bind(owner).all<Row>();
+      const where = scope.org ? "org = ?" : "owner = ? AND org IS NULL";
+      const r = await db.prepare(`SELECT id, owner, org, name, share, updated FROM projects WHERE ${where} ORDER BY updated DESC LIMIT 500`).bind(scope.org ?? scope.owner).all<Row>();
       return r.results;
     },
-    async count(owner) {
+    async count(scope) {
       await init();
-      const r = await db.prepare("SELECT COUNT(*) AS n FROM projects WHERE owner = ?").bind(owner).first<{ n: number }>();
+      const where = scope.org ? "org = ?" : "owner = ? AND org IS NULL";
+      const r = await db.prepare(`SELECT COUNT(*) AS n FROM projects WHERE ${where}`).bind(scope.org ?? scope.owner).first<{ n: number }>();
       return r?.n ?? 0;
     },
     async get(id) {
@@ -100,20 +113,25 @@ export function d1Store(db: D1): Store {
     },
     async insert(r) {
       await init();
-      await db.prepare("INSERT INTO projects (id, owner, name, doc, share, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(r.id, r.owner, r.name, r.doc, r.share, r.created, r.updated).run();
+      await db.prepare("INSERT INTO projects (id, owner, org, name, doc, share, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(r.id, r.owner, r.org, r.name, r.doc, r.share, r.created, r.updated).run();
     },
-    async update(id, owner, patch) {
+    async update(id, patch) {
       await init();
       const keys = Object.keys(patch) as (keyof typeof patch)[];
       if (!keys.length) return true;
-      const sql = `UPDATE projects SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ? AND owner = ?`;
-      const r = await db.prepare(sql).bind(...keys.map((k) => patch[k] ?? null), id, owner).run();
+      const sql = `UPDATE projects SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`;
+      const r = await db.prepare(sql).bind(...keys.map((k) => patch[k] ?? null), id).run();
       return r.meta.changes > 0;
     },
-    async remove(id, owner) {
+    async remove(id) {
       await init();
-      const r = await db.prepare("DELETE FROM projects WHERE id = ? AND owner = ?").bind(id, owner).run();
+      const r = await db.prepare("DELETE FROM projects WHERE id = ?").bind(id).run();
       return r.meta.changes > 0;
+    },
+    async move(id, to) {
+      await init();
+      await db.prepare("UPDATE projects SET owner = ?, org = ? WHERE id = ?").bind(to.owner, to.org, id).run();
+      await db.prepare("UPDATE versions SET org = ? WHERE project = ?").bind(to.org, id).run();
     },
   };
 }
@@ -121,29 +139,30 @@ export function d1Store(db: D1): Store {
 export function memoryStore(): Store {
   const rows = new Map<string, Row>();
   const vers: Version[] = [];
-  const meta = ({ doc, owner: _o, ...m }: Version): VersionMeta => ({ ...m, size: doc.length });
+  const meta = ({ doc, owner: _o, org: _g, ...m }: Version): VersionMeta => ({ ...m, size: doc.length });
+  const inScope = (x: { owner: string; org: string | null }, s: Scope) => (s.org ? x.org === s.org : x.owner === s.owner && !x.org);
   return {
     async addVersion(v) {
       vers.push({ ...v });
     },
-    async versions(project, owner) {
-      return vers.filter((v) => v.project === project && v.owner === owner).sort((a, b) => b.saved - a.saved).map(meta);
+    async versions(project) {
+      return vers.filter((v) => v.project === project).sort((a, b) => b.saved - a.saved).map(meta);
     },
     async version(id) {
       return vers.find((v) => v.id === id) ?? null;
     },
-    async prune(project, owner, keep) {
-      const mine = vers.filter((v) => v.project === project && v.owner === owner).sort((a, b) => b.saved - a.saved);
+    async prune(project, keep) {
+      const mine = vers.filter((v) => v.project === project).sort((a, b) => b.saved - a.saved);
       for (const v of mine.slice(keep)) vers.splice(vers.indexOf(v), 1);
     },
-    async trash(owner) {
-      return vers.filter((v) => v.owner === owner && v.reason === "delete" && !rows.has(v.project)).sort((a, b) => b.saved - a.saved).map(meta);
+    async trash(scope) {
+      return vers.filter((v) => inScope(v, scope) && v.reason === "delete" && !rows.has(v.project)).sort((a, b) => b.saved - a.saved).map(meta);
     },
-    async list(owner) {
-      return [...rows.values()].filter((r) => r.owner === owner).sort((a, b) => b.updated - a.updated).map(({ id, name, share, updated }) => ({ id, name, share, updated }));
+    async list(scope) {
+      return [...rows.values()].filter((r) => inScope(r, scope)).sort((a, b) => b.updated - a.updated).map(({ id, owner, org, name, share, updated }) => ({ id, owner, org, name, share, updated }));
     },
-    async count(owner) {
-      return [...rows.values()].filter((r) => r.owner === owner).length;
+    async count(scope) {
+      return [...rows.values()].filter((r) => inScope(r, scope)).length;
     },
     async get(id) {
       return rows.get(id) ?? null;
@@ -154,17 +173,19 @@ export function memoryStore(): Store {
     async insert(r) {
       rows.set(r.id, { ...r });
     },
-    async update(id, owner, patch) {
+    async update(id, patch) {
       const r = rows.get(id);
-      if (!r || r.owner !== owner) return false;
+      if (!r) return false;
       rows.set(id, { ...r, ...patch } as Row);
       return true;
     },
-    async remove(id, owner) {
+    async remove(id) {
+      return rows.delete(id);
+    },
+    async move(id, to) {
       const r = rows.get(id);
-      if (!r || r.owner !== owner) return false;
-      rows.delete(id);
-      return true;
+      if (r) rows.set(id, { ...r, owner: to.owner, org: to.org });
+      for (const v of vers) if (v.project === id) v.org = to.org;
     },
   };
 }

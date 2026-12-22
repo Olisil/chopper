@@ -15,12 +15,17 @@ export interface ProjectMeta {
   name: string;
   updated: number;
   shared?: boolean;
+  /** The company the kitchen belongs to, or null for your own. */
+  org?: string | null;
+  /** False for a company kitchen you may only view (Basic). */
+  canEdit?: boolean;
   where: "cloud";
 }
 export interface Project extends ProjectMeta {
   doc: ProjectDoc;
   share?: string | null;
 }
+const q = (org?: string | null) => (org ? `?org=${encodeURIComponent(org)}` : "");
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 
@@ -32,8 +37,12 @@ export class ApiError extends Error {
   }
 }
 
+let fresh = false;
+/** After a change to your companies: the next calls ask Probe again instead of using the server's minute-long memory. */
+export const refreshAccess = () => { fresh = true; setTimeout(() => (fresh = false), 15_000); };
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
+  if (fresh) headers["x-chopper-fresh"] = "1";
   if (init.body) headers["content-type"] = "application/json";
   const t = await sessionToken();
   if (!t) throw new ApiError(401, "Inte inloggad");
@@ -47,19 +56,20 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 
-export async function listProjects(): Promise<ProjectMeta[]> {
-  const r = await api<{ projects: Omit<ProjectMeta, "where">[] }>("projects");
+/** Your own kitchens, or a company's. */
+export async function listProjects(org: string | null = null): Promise<ProjectMeta[]> {
+  const r = await api<{ projects: Omit<ProjectMeta, "where">[] }>("projects" + q(org));
   return r.projects.map((p) => ({ ...p, where: "cloud" as const }));
 }
 
 export async function loadProject(id: string): Promise<Project> {
-  const r = await api<{ id: string; name: string; updated: number; doc: ProjectDoc; share: string | null }>(`projects/${encodeURIComponent(id)}`);
+  const r = await api<{ id: string; name: string; updated: number; doc: ProjectDoc; share: string | null; org: string | null; canEdit: boolean }>(`projects/${encodeURIComponent(id)}`);
   return { ...r, where: "cloud", shared: !!r.share };
 }
 
 /** Saves and returns the id; a kitchen without an id gets a new one. */
-export async function saveProject(p: { id: string | null; name: string; doc: ProjectDoc }): Promise<{ id: string; updated: number }> {
-  const body = JSON.stringify({ name: p.name, doc: p.doc });
+export async function saveProject(p: { id: string | null; name: string; doc: ProjectDoc; org?: string | null }): Promise<{ id: string; updated: number }> {
+  const body = JSON.stringify({ name: p.name, doc: p.doc, ...(p.id ? {} : { org: p.org ?? null }) });
   if (p.id) {
     const r = await api<{ updated: number }>(`projects/${encodeURIComponent(p.id)}`, { method: "PUT", body });
     return { id: p.id, updated: r.updated };
@@ -68,6 +78,10 @@ export async function saveProject(p: { id: string | null; name: string; doc: Pro
   return { id: r.id, updated: r.updated };
 }
 
+/** Moves a kitchen to a company, or back to your own kitchens (org null). */
+export async function moveProject(id: string, org: string | null) {
+  await api(`projects/${encodeURIComponent(id)}/move`, { method: "POST", body: JSON.stringify({ org }) });
+}
 export async function deleteProject(id: string) {
   await api(`projects/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -101,8 +115,8 @@ export async function loadVersion(id: string, vid: string): Promise<{ name: stri
 export async function restoreVersion(id: string, vid: string): Promise<{ updated: number }> {
   return api(`projects/${encodeURIComponent(id)}/versions/${encodeURIComponent(vid)}/restore`, { method: "POST" });
 }
-export async function listTrash(): Promise<{ id: string; project: string; name: string; saved: number }[]> {
-  return (await api<{ deleted: { id: string; project: string; name: string; saved: number }[] }>("trash")).deleted;
+export async function listTrash(org: string | null = null): Promise<{ id: string; project: string; name: string; saved: number }[]> {
+  return (await api<{ deleted: { id: string; project: string; name: string; saved: number }[] }>("trash" + q(org))).deleted;
 }
 export async function restoreTrash(vid: string): Promise<{ id: string }> {
   return api(`trash/${encodeURIComponent(vid)}/restore`, { method: "POST" });

@@ -1137,6 +1137,22 @@ export async function import3D() {
     closeAll() { openFronts.clear(); },
     show() { visible = true; document.body.classList.remove('pt'); resize(); dirty = true; },
     hide() { visible = false; if (ptOn) stopPT(); },
+    /** The camera views the room offers (for printing). */
+    views() { if (dirty) rebuild(); return Object.entries(VIEWS).map(([key, v]) => ({key, name: v.name})); },
+    /** A picture of one view ('current': as the 3D view shows it now) at w × h pixels, as a JPEG data URL. */
+    capture(key, w, h) {
+      if (dirty) rebuild();
+      if (ptOn) stopPT();
+      const keep = {pos: camera.position.clone(), tgt: controls.target.clone(), ceil: ceiling.visible, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), sel: selG.visible, arrow: arrow3.visible};
+      if (key !== 'current') { const v = VIEWS[key]; if (!v) return null; camera.position.set(...v.pos); controls.target.set(...v.tgt); controls.update(); ceiling.visible = v.ceil; }
+      selG.visible = false; arrow3.visible = false;
+      renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      const url = renderer.domElement.toDataURL('image/jpeg', 0.9);
+      camera.position.copy(keep.pos); controls.target.copy(keep.tgt); controls.update(); ceiling.visible = keep.ceil; selG.visible = keep.sel; arrow3.visible = keep.arrow;
+      renderer.setPixelRatio(keep.pr); renderer.setSize(keep.size.x, keep.size.y, false); resize(); dirty = true;
+      return url;
+    },
   };
   rebuild();
   K3D.show(); loop();

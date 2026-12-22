@@ -6,7 +6,7 @@
  */
 import { handleApi } from "./server/api";
 import { verifyClerkToken } from "./server/jwt";
-import { chopperRole } from "./server/access";
+import { chopperAccess } from "./server/access";
 import { d1Store, type D1 } from "./server/store";
 
 interface Env {
@@ -25,7 +25,7 @@ export default {
             const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || null;
             const id = await verifyClerkToken(token);
             if (!id || !token) return null;
-            return { id, role: await chopperRole(token, id) };
+            return { id, ...(await chopperAccess(token, id, fetch, Date.now(), req.headers.has("x-chopper-fresh"))) };
           },
         });
         if (res) return res;

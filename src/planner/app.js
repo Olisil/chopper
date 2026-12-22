@@ -7,6 +7,10 @@ import { FRONTS, FRONT, MAKERS, MATERIALS, STYLES, styleGroup, resolveFront, sho
 import polygonClipping from 'polygon-clipping';
 import * as store from '../lib/storage.ts';
 import { peopleDialog } from './people.js';
+import { orgsDialog } from './orgs.js';
+import { printDialog as openPrint } from './print.js';
+import { chopperLogo } from './shell.js';
+import { frontSizes } from './fronts.js';
 
 // ---------- Tillstånd ----------
 export const $ = id => document.getElementById(id);
@@ -16,7 +20,15 @@ let seq = 1;
 const withIds = items => items.map(i => ({...i, id: 'i' + (seq++)}));
 const stripIds = items => items.map(({id, ...r}) => r);
 export let V = null;       // aktuell variant
-let P = null;              // aktuellt kök: {id, where, name, room, variants, dirty}
+let P = null;              // aktuellt kök: {id, where, name, room, variants, dirty, org, readOnly}
+// Företag (från Probe): vilka man är med i, och var man tittar just nu (null: mina egna kök).
+let SERV = null, ORGS = [];
+let SPACE = null;
+const orgOf = id => ORGS.find(o => o.id === id) || null;
+const orgName = id => orgOf(id)?.name || 'företaget';
+const canEditIn = id => !id || ['owner', 'pro'].includes(orgOf(id)?.role);
+const spaceName = id => id ? orgName(id) : 'Mina kök';
+function setSpace(id) { SPACE = id && orgOf(id) ? id : null; try { localStorage.setItem('chopper.space', SPACE || ''); } catch (e) {} }
 let sel = null;            // markerat objekt-id (det senast klickade)
 const multi = new Set();   // flera markerade objekt (Skift-klick eller dra en ruta med Skift)
 /** Every selected item id: the multi-selection, or just the one. */
@@ -62,7 +74,14 @@ function openProject(p, variantId) {
 }
 function snapshot() { return JSON.stringify({items: V.items, style: V.style, sills: V.sills, measures: V.measures, room: P.room}); }
 let scrub = null; // Ctrl-dra i ett sifferfält: ändringarna blir ett enda ångra-steg när musen släpps
+let roWarned = 0;
 function commit(before) {
+  if (P?.readOnly && before !== undefined && before !== snapshot()) {
+    // Basic i ett företag: köket går att titta på men inte ändra
+    const o = JSON.parse(before); V.items = o.items; V.style = o.style; V.sills = o.sills; V.measures = o.measures || []; P.room = o.room;
+    if (Date.now() - roWarned > 4000) { roWarned = Date.now(); toast(`Du har Basic i ${orgName(P.org)} och kan bara titta. Spara en egen kopia om du vill ändra.`); }
+    refresh(true); return;
+  }
   if (scrub) { refresh(); return; }
   if (before !== undefined && before !== snapshot()) { undoStack.push(before); if (undoStack.length > 150) undoStack.shift(); redoStack = []; markDirty(); }
   refresh();
@@ -1150,10 +1169,12 @@ function dupSel() {
 function onKey(e) {
   if (!document.body.contains(svg)) return;
   if (e.target.closest('input,textarea,select') || $('modal').open) return;
+  if (document.getElementById('print-root')) { if (e.key === 'Escape') document.getElementById('pp-back')?.click(); return; }
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === 'y') { e.preventDefault(); redo(); }
   else if (mod && k === 's') { e.preventDefault(); save(); }
+  else if (mod && k === 'p' && !document.getElementById('print-root')) { e.preventDefault(); printDialog(); }
   else if (mode === 'room') {
     if ((k === 'delete' || k === 'backspace') && rsel?.type === 'hole') { e.preventDefault(); delHole(rsel.id); }
     else if (k === 'escape') { rsel = null; renderEdit(); renderRoomPanels(); }
@@ -1500,9 +1521,12 @@ const fmtDate = t => t ? new Date(t).toLocaleDateString('sv-SE', {day: 'numeric'
 function renderTop() {
   if (!P || !V) return;
   $('proj-name').textContent = P.name || 'Namnlöst kök';
+  const po = $('proj-org'); po.hidden = !P.org; if (P.org) { po.textContent = orgName(P.org); po.title = `Köket tillhör ${orgName(P.org)}`; }
+  $('save').textContent = P.readOnly ? 'Spara kopia' : 'Spara';
+  $('save').title = P.readOnly ? `Du har Basic i ${orgName(P.org)}: spara en egen kopia` : 'Spara (Ctrl+S)';
   $('var-sel').innerHTML = P.variants.map(v => `<option value="${esc(v.id)}">${esc(v.id === V.id ? V.name : v.name)}</option>`).join('');
   $('var-sel').value = V.id;
-  $('save-state').textContent = P.dirty ? (P.id ? 'Osparade ändringar' : 'Inte sparat') : (P.id ? 'Sparat' : '');
+  $('save-state').textContent = P.readOnly ? 'Bara visning' : P.dirty ? (P.id ? 'Osparade ändringar' : 'Inte sparat') : (P.id ? 'Sparat' : '');
   $('save-state').className = 'save-state' + (P.dirty ? ' dirty' : '');
   $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   $('var-note').textContent = V.note || '';
@@ -1533,11 +1557,16 @@ function variantDialog(isNew) {
 function docOf() { stash(); return {v: 1, room: P.room, variants: P.variants}; }
 async function save() {
   if (!P) return;
+  if (P.readOnly) {
+    return openModal('Spara en egen kopia?', `<p>Du har Basic i ${esc(orgName(P.org))} och kan titta på företagets kök men inte ändra dem. En kopia hamnar bland dina egna kök, där du kan ändra fritt.</p>`, [['Avbryt', null], ['Spara kopia', () => {
+      Object.assign(P, {id: null, org: null, readOnly: false, share: null, name: `${P.name} (kopia)`}); P.dirty = true; save();
+    }]]);
+  }
   const btn = $('save'); btn.disabled = true;
   try {
-    const r = await store.saveProject({id: P.id, name: P.name, doc: docOf()});
+    const r = await store.saveProject({id: P.id, name: P.name, doc: docOf(), org: P.org || null});
     P.id = r.id; P.where = 'cloud'; P.dirty = false; renderTop(); saveDraft();
-    toast('Sparat i ditt konto');
+    toast(P.org ? `Sparat i ${orgName(P.org)}` : 'Sparat bland dina kök');
   } catch (e) {
     toast('Kunde inte spara: ' + e.message);
   } finally { btn.disabled = false; }
@@ -1549,17 +1578,20 @@ function confirmLeave(then) {
   if (!P?.dirty) return then();
   openModal('Osparade ändringar', '<p>Köket du har öppet har ändringar som inte är sparade.</p>', [['Avbryt', null], ['Släng ändringarna', then], ['Spara först', async () => { await save(); then(); }]]);
 }
+const spacePicker = () => ORGS.length ? `<label class="ch-space">Visa<select id="m-space"><option value="">Mina kök</option>${ORGS.filter(o => !o.archived || o.role === 'owner').map(o => `<option value="${esc(o.id)}"${SPACE === o.id ? ' selected' : ''}>${esc(o.name)} · ${({owner: 'ägare', pro: 'Pro', basic: 'Basic'})[o.role]}</option>`).join('')}</select></label>` : '';
 async function projectsDialog() {
-  openModal('Mina kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
+  openModal(spaceName(SPACE), '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
   let list;
-  try { list = await store.listProjects(); } catch (e) { list = null; var err = e.message; }
+  try { list = await store.listProjects(SPACE); } catch (e) { list = null; var err = e.message; }
   const m = $('modal'); if (!m.open) return;
-  const row = p => `<li><button class="linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><small>${fmtDate(p.updated)}${p.shared ? ' · delat med länk' : ''}${P.id === p.id ? ' · öppet nu' : ''}</small></button><button class="z-tool" data-del="${esc(p.id)}" aria-label="Ta bort ${esc(p.name)}">Ta bort</button></li>`;
-  m.querySelector('.mbody').innerHTML = list === null ? `<p class="info">Köken kunde inte hämtas (${esc(err)}).</p>`
-    : list.length ? `<ul class="plist">${list.map(row).join('')}</ul>` : '<p class="hint">Inga sparade kök än. Det du sparar hamnar här.</p>';
+  const edit = canEditIn(SPACE);
+  const row = p => `<li><button class="linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><small>${fmtDate(p.updated)}${p.shared ? ' · delat med länk' : ''}${P.id === p.id ? ' · öppet nu' : ''}</small></button>${edit ? `<button class="z-tool" data-del="${esc(p.id)}" aria-label="Ta bort ${esc(p.name)}">Ta bort</button>` : ''}</li>`;
+  m.querySelector('.mbody').innerHTML = spacePicker() + (SPACE && !edit ? `<p class="hint">Du har Basic i ${esc(orgName(SPACE))}: du kan öppna och titta på köken, och spara en egen kopia.</p>` : '') + (list === null ? `<p class="info">Köken kunde inte hämtas (${esc(err)}).</p>`
+    : list.length ? `<ul class="plist">${list.map(row).join('')}</ul>` : `<p class="hint">${SPACE ? `${esc(orgName(SPACE))} har inga kök än.${edit ? ' Skapa ett nytt eller flytta hit ett av dina.' : ''}` : 'Inga sparade kök än. Det du sparar hamnar här.'}</p>`);
+  m.querySelector('#m-space')?.addEventListener('change', e => { setSpace(e.target.value || null); projectsDialog(); });
   const btns = m.querySelector('.row.end');
-  btns.insertAdjacentHTML('afterbegin', '<button type="button" class="z-btn z-btn-secondary" id="m-import">Läs in fil…</button><button type="button" class="z-btn z-btn-secondary" id="m-new">Nytt kök</button>');
-  m.querySelector('#m-new').onclick = () => { m.close(); confirmLeave(newDialog); };
+  btns.insertAdjacentHTML('afterbegin', `<button type="button" class="z-btn z-btn-secondary" id="m-import">Läs in fil…</button>${edit ? '<button type="button" class="z-btn z-btn-secondary" id="m-new">Nytt kök</button>' : ''}`);
+  if (m.querySelector('#m-new')) m.querySelector('#m-new').onclick = () => { m.close(); confirmLeave(newDialog); };
   m.querySelector('#m-import').onclick = () => { m.close(); importDialog(); };
   m.querySelector('.mbody').addEventListener('click', async e => {
     const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
@@ -1603,12 +1635,14 @@ async function versionsDialog() {
   });
 }
 async function trashDialog() {
-  openModal('Borttagna kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
+  openModal(SPACE ? `Borttagna kök · ${orgName(SPACE)}` : 'Borttagna kök', '<p class="hint">Hämtar…</p>', [['Stäng', null]]);
   let list;
-  try { list = await store.listTrash(); } catch (e) { list = null; var err = e.message; }
+  try { list = await store.listTrash(SPACE); } catch (e) { list = null; var err = e.message; }
   const m = $('modal'); if (!m.open) return;
-  m.querySelector('.mbody').innerHTML = '<p class="hint">Kök du har tagit bort finns kvar här och går att hämta tillbaka.</p>' + (list === null ? `<p class="info">Listan kunde inte hämtas (${esc(err)}).</p>`
-    : list.length ? `<ul class="plist">${list.map(v => `<li><div class="grow"><b>${esc(v.name)}</b><small>Borttaget ${esc(fmtTime(v.saved))}</small></div><button type="button" class="z-tool" data-back="${esc(v.id)}">Hämta tillbaka</button></li>`).join('')}</ul>` : '<p class="hint">Inga borttagna kök.</p>');
+  const edit = canEditIn(SPACE);
+  m.querySelector('.mbody').innerHTML = spacePicker() + `<p class="hint">${SPACE ? `Kök som tagits bort i ${esc(orgName(SPACE))}` : 'Kök du har tagit bort'} finns kvar här och går att hämta tillbaka.</p>` + (list === null ? `<p class="info">Listan kunde inte hämtas (${esc(err)}).</p>`
+    : list.length ? `<ul class="plist">${list.map(v => `<li><div class="grow"><b>${esc(v.name)}</b><small>Borttaget ${esc(fmtTime(v.saved))}</small></div>${edit ? `<button type="button" class="z-tool" data-back="${esc(v.id)}">Hämta tillbaka</button>` : ''}</li>`).join('')}</ul>` : '<p class="hint">Inga borttagna kök.</p>');
+  m.querySelector('#m-space')?.addEventListener('change', e => { setSpace(e.target.value || null); trashDialog(); });
   m.querySelector('.mbody').addEventListener('click', async e => {
     const b = e.target.closest('[data-back]'); if (!b) return;
     try { const r = await store.restoreTrash(b.dataset.back); m.close(); toast('Köket är tillbaka'); confirmLeave(() => openSaved(r.id)); }
@@ -1618,19 +1652,92 @@ async function trashDialog() {
 async function openSaved(id) {
   try {
     const p = await store.loadProject(id);
-    openProject({id: p.id, where: 'cloud', name: p.name, ...fromDoc(p.doc), share: p.share}); setMode('2d'); saveDraft();
+    openProject({id: p.id, where: 'cloud', name: p.name, ...fromDoc(p.doc), share: p.share, org: p.org || null, readOnly: p.canEdit === false}); setMode('2d'); saveDraft();
+    if (p.org) setSpace(p.org);
+    if (p.canEdit === false) toast(`Du tittar på ${orgName(p.org)}s kök (Basic). Spara en kopia om du vill ändra.`);
   } catch (err) { toast('Kunde inte öppna: ' + err.message); }
 }
+// ---------- Utskrift ----------
+// En variant som den ser ut i köket (med id:n och full stil), också för varianter som inte är öppna.
+const viewOf = v => v.id === V.id ? V : {...v, items: withIds(v.items || []), style: {...DEFAULT_STYLE, ...(v.style || {})}, measures: v.measures || []};
+async function load3D() {
+  if (!window.K3D) { const mod = await import('./view3d.js'); await mod.import3D(); if (mode !== '3d') window.K3D?.hide(); }
+  return window.K3D;
+}
+async function printDialog() {
+  if (!P || !V) return;
+  stash();
+  let cams = [];
+  try { $('save-state').textContent = 'Förbereder utskrift…'; const k3 = await load3D(); cams = k3 ? k3.views() : []; } catch (e) { console.warn('3D för utskrift', e); }
+  renderTop();
+  const startId = V.id;
+  openPrint({
+    P, V, R, defOf, W, D, H, Z0, kindOf, toWorld, esc, kr, openModal, toast, stats,
+    north: northDeg(),
+    logo: chopperLogo(18),
+    orgOf,
+    cameraNames: () => cams,
+    kitchenArea: () => areaOf(R.room.kitchen),
+    frontSizes: (it, def) => frontSizes(it, def, W, D, H),
+    shoppingList: v => shoppingList(viewOf(v), priceHelpers()),
+    roomSVG: () => $('g-room').innerHTML,
+    measuresSVG: v => v.id === V.id ? $('g-meas').innerHTML.replace(/<title>.*?<\/title>/g, '') : '',
+    itemsSVG: v => {
+      const keep = ui.showUpper; ui.showUpper = true;
+      const parts = {fl: '', in: '', up: ''};
+      for (const it of [...viewOf(v).items].sort((a, b) => Z0(a) - Z0(b))) { const r = itemSVG(it); parts[r.layer] += r.html; }
+      ui.showUpper = keep;
+      return (parts.fl + parts.in + parts.up).replace(/ class="item sel"/g, ' class="item"').replace(/<rect class="hit"[^>]*\/>|<rect class="hit"[^>]*>.*?<\/rect>|<title>.*?<\/title>/g, '');
+    },
+    ensure3D: async v => {
+      if (v.id !== V.id) { stash(); loadVariant(P.variants.find(x => x.id === v.id)); }
+      const k3 = await load3D(); k3?.sceneDirty(); return k3;
+    },
+    restore3D: async () => {
+      if (V.id !== startId) { stash(); loadVariant(P.variants.find(x => x.id === startId)); }
+      if (mode !== '3d') window.K3D?.hide(); else window.K3D?.show();
+      renderTop();
+    },
+    get variants() { return P.variants; },
+  });
+}
+
+// Flytta ett sparat kök mellan dina egna och ett företags (där du är ägare eller Pro).
+function moveDialog() {
+  if (!P.id) return toast('Spara köket först');
+  const opts = [{id: '', name: 'Mina kök'}, ...ORGS.filter(o => ['owner', 'pro'].includes(o.role) && !o.archived)].filter(o => (o.id || null) !== (P.org || null));
+  if (!opts.length) return toast('Det finns inget annat ställe att flytta köket till');
+  openModal('Flytta köket', `<p class="hint">${esc(P.name)} ligger nu i <b>${esc(spaceName(P.org))}</b>. Flyttar du det till ett företag ser alla där köket; ägaren och Pro kan ändra det. Tidigare versioner följer med.</p><label>Flytta till<select id="m-to">${opts.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select></label>`,
+    [['Avbryt', null], ['Flytta', async m => {
+      const to = m.querySelector('#m-to').value || null;
+      try {
+        if (P.dirty) await save();
+        await store.moveProject(P.id, to); P.org = to; setSpace(to); renderTop(); saveDraft();
+        toast(`${P.name} ligger nu i ${spaceName(to)}`);
+      } catch (e) { toast('Kunde inte flytta: ' + e.message); }
+    }]]);
+}
+function openOrgs(current = null) {
+  orgsDialog({openModal, toast, esc, services: SERV, current, onChange: orgs => {
+    ORGS = orgs; SERV.orgs = orgs; store.refreshAccess();
+    if (SPACE && !orgOf(SPACE)) setSpace(null);
+    if (P?.org && !orgOf(P.org)) { P.readOnly = false; }
+    renderTop();
+  }});
+}
+
 // Kökmenyn i sidhuvudet: senaste köken och det man gör med ett kök.
 async function renderProjMenu() {
   const menu = $('proj-menu');
-  const head = `<div class="z-menu-label">Kök</div><div id="pm-list"><a class="muted">Hämtar…</a></div><div class="z-menu-sep"></div>
-    <a href="#" data-act="all">Alla kök…</a><a href="#" data-act="new">+ Nytt kök</a><div class="z-menu-sep"></div>
-    <a href="#" data-act="share" class="only-narrow">Dela…</a><a href="#" data-act="rename">Byt namn på köket…</a>${P.id ? '<a href="#" data-act="versions">Tidigare versioner…</a>' : ''}<a href="#" data-act="trash">Borttagna kök…</a><div class="z-menu-sep"></div><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a>`;
+  const spaces = ORGS.length ? `<div class="z-menu-label">Var</div><a href="#" data-space=""${!SPACE ? ' aria-current="true"' : ''}>Mina kök</a>${ORGS.filter(o => !o.archived).map(o => `<a href="#" data-space="${esc(o.id)}"${SPACE === o.id ? ' aria-current="true"' : ''}><span class="ch-org-dot" style="${o.color ? `background:${esc(o.color)}` : ''}"></span>${esc(o.name)}<small class="muted">${({owner: 'ägare', pro: 'Pro', basic: 'Basic'})[o.role]}</small></a>`).join('')}<div class="z-menu-sep"></div>` : '';
+  const movable = P.id && !P.readOnly && (P.org || ORGS.some(o => ['owner', 'pro'].includes(o.role) && !o.archived));
+  const head = `${spaces}<div class="z-menu-label">${esc(spaceName(SPACE))}</div><div id="pm-list"><a class="muted">Hämtar…</a></div><div class="z-menu-sep"></div>
+    <a href="#" data-act="all">Alla kök…</a>${canEditIn(SPACE) ? '<a href="#" data-act="new">+ Nytt kök</a>' : ''}<div class="z-menu-sep"></div>
+    <a href="#" data-act="share" class="only-narrow">Dela…</a>${P.readOnly ? '' : '<a href="#" data-act="rename">Byt namn på köket…</a>'}${movable ? '<a href="#" data-act="move">Flytta köket…</a>' : ''}${P.id ? '<a href="#" data-act="versions">Tidigare versioner…</a>' : ''}<a href="#" data-act="trash">Borttagna kök…</a><a href="#" data-act="print">Skriv ut…</a><div class="z-menu-sep"></div><a href="#" data-act="import">Läs in fil…</a><a href="#" data-act="export">Exportera till fil</a><div class="z-menu-sep"></div><a href="#" data-act="orgs">Företag…</a>`;
   menu.innerHTML = head;
   try {
-    const list = (await store.listProjects()).slice(0, 8);
-    $('pm-list').innerHTML = list.length ? list.map(p => `<a href="#" data-open="${esc(p.id)}"${P.id === p.id ? ' aria-current="true"' : ''}>${esc(p.name)}<small class="muted">${fmtDate(p.updated)}</small></a>`).join('') : '<a class="muted">Inga sparade kök än</a>';
+    const list = (await store.listProjects(SPACE)).slice(0, 8);
+    $('pm-list').innerHTML = list.length ? list.map(p => `<a href="#" data-open="${esc(p.id)}"${P.id === p.id ? ' aria-current="true"' : ''}>${esc(p.name)}<small class="muted">${fmtDate(p.updated)}</small></a>`).join('') : `<a class="muted">${SPACE ? 'Inga kök här än' : 'Inga sparade kök än'}</a>`;
   } catch (e) { $('pm-list').innerHTML = `<a class="muted">Kunde inte hämta köken</a>`; }
 }
 function fromDoc(doc) {
@@ -1639,11 +1746,14 @@ function fromDoc(doc) {
   return {room, variants};
 }
 function newDialog() {
-  openModal('Nytt kök', `<p class="hint">Välj en form att börja från. Mått, fönster och dörrar ändrar du sedan i läget <b>Rum</b>.</p><label>Namn på köket<input class="z-input" id="m-name" value="Mitt kök"></label><div class="tpl" id="m-tpl">${TEMPLATES.map((t, i) => `<button type="button" class="card tplc${i === 0 ? ' on' : ''}" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`,
+  const places = ORGS.filter(o => ['owner', 'pro'].includes(o.role) && !o.archived);
+  const where = places.length ? `<label>Spara i<select id="m-where"><option value="">Mina kök</option>${places.map(o => `<option value="${esc(o.id)}"${SPACE === o.id ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>` : '';
+  openModal('Nytt kök', `<p class="hint">Välj en form att börja från. Mått, fönster och dörrar ändrar du sedan i läget <b>Rum</b>.</p><label>Namn på köket<input class="z-input" id="m-name" value="Mitt kök"></label>${where}<div class="tpl" id="m-tpl">${TEMPLATES.map((t, i) => `<button type="button" class="card tplc${i === 0 ? ' on' : ''}" data-tpl="${t.key}">${tplThumb(t)}<span>${esc(t.name)}</span><small>${esc(t.note)}</small></button>`).join('')}</div>`,
     [['Avbryt', null], ['Skapa', m => {
       const key = m.querySelector('.tplc.on')?.dataset.tpl || 'rect';
       const p = newProject(key); p.name = m.querySelector('#m-name').value.trim() || 'Mitt kök'; p.room.name = p.name;
-      openProject({...p, where: null}); P.dirty = true; renderTop(); setMode('room'); saveDraft();
+      const org = m.querySelector('#m-where')?.value || null;
+      openProject({...p, where: null, org, readOnly: false}); P.dirty = true; renderTop(); setMode('room'); saveDraft();
     }]]);
   $('m-tpl').addEventListener('click', e => { const b = e.target.closest('.tplc'); if (!b) return; $('m-tpl').querySelectorAll('.tplc').forEach(x => x.classList.toggle('on', x === b)); });
 }
@@ -1709,6 +1819,8 @@ async function setMode(m) {
 
 // ---------- Start ----------
 export async function start(root, ctx) {
+  SERV = ctx.services; ORGS = SERV.orgs || [];
+  try { setSpace(localStorage.getItem('chopper.space') || null); } catch (e) {}
   root.innerHTML = MARKUP(ctx.services);
   try { ctx.mountUserButton($('user-btn')); } catch (e) {}
   svg = $('plan');
@@ -1766,12 +1878,15 @@ export async function start(root, ctx) {
   $('proj-scope').addEventListener('toggle', e => { if (e.target.open) renderProjMenu(); });
   $('proj-menu').addEventListener('click', e => {
     const a = e.target.closest('a'); if (!a) return;
-    e.preventDefault(); $('proj-scope').open = false;
+    e.preventDefault();
+    if (a.dataset.space !== undefined) { setSpace(a.dataset.space || null); renderProjMenu(); return; }
+    $('proj-scope').open = false;
     if (a.dataset.open) { if (a.dataset.open !== P.id) confirmLeave(() => openSaved(a.dataset.open)); return; }
-    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog, share: shareDialog})[a.dataset.act]?.();
+    ({all: projectsDialog, new: () => confirmLeave(newDialog), rename: renameProject, import: importDialog, export: exportFile, versions: versionsDialog, trash: trashDialog, share: shareDialog, move: moveDialog, orgs: () => openOrgs(), print: printDialog})[a.dataset.act]?.();
   });
   $('people')?.addEventListener('click', () => peopleDialog({openModal, toast, esc}));
   $('save').addEventListener('click', () => save());
+  $('print').addEventListener('click', () => printDialog());
   $('share').addEventListener('click', shareDialog);
   $('undo').addEventListener('click', undo); $('redo').addEventListener('click', redo);
   for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setMode(b.dataset.view));
@@ -1799,7 +1914,7 @@ export async function start(root, ctx) {
   if (!P) {
     try {
       const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
-      if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; startMode = d.mode || '2d'; renderTop(); }
+      if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; if (P.org) P.readOnly = !!orgOf(P.org) && !canEditIn(P.org); startMode = d.mode || '2d'; renderTop(); }
     } catch (e) { console.error('Utkastet gick inte att öppna', e); P = null; V = null; }
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
