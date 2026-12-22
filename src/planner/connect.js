@@ -10,7 +10,8 @@ export async function connectDialog({openModal, toast, esc}) {
   const m = document.getElementById('modal'); m.classList.add('wide');
   m.addEventListener('close', () => m.classList.remove('wide'), {once: true});
   const body = () => m.querySelector('.mbody');
-  const endpoint = new URL(`${import.meta.env.BASE_URL}api/mcp`, location.origin).href;
+  // BASE_URL är "/chopper" i Webflow Cloud (utan snedstreck på slutet) och "/chopper/" lokalt
+  const endpoint = new URL(`${import.meta.env.BASE_URL.replace(/\/?$/, "/")}api/mcp`, location.origin).href;
   const copy = (text, what) => navigator.clipboard?.writeText(text).then(() => toast(`${what} är kopierad`), () => toast('Det gick inte att kopiera'));
 
   function draw(keys, fresh = null) {
