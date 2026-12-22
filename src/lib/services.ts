@@ -171,3 +171,23 @@ export async function withdrawOrgInvite(id: string, inviteId: string): Promise<O
   if (DEV_MODE) { const d = devDetail(id); d.invites = d.invites.filter((i) => i.id !== inviteId); return d; }
   return probe(`orgs/${encodeURIComponent(id)}/members?invite=${encodeURIComponent(inviteId)}`, { method: "DELETE" });
 }
+
+// ---------- Nycklar för AI-agenter (Choppers MCP-koppling) ----------
+export interface AgentKey { id: string; name: string; prefix: string; created: number; last_used: number | null }
+const devKeys: AgentKey[] = [];
+export async function listAgentKeys(): Promise<AgentKey[]> {
+  if (DEV_MODE) return devKeys;
+  return (await probe<{ keys: AgentKey[] }>("services/chopper/keys")).keys;
+}
+export async function createAgentKey(name: string): Promise<{ key: string; keys: AgentKey[] }> {
+  if (DEV_MODE) {
+    const key = "ck_" + Array.from(crypto.getRandomValues(new Uint8Array(40)), (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[b % 62]).join("");
+    devKeys.unshift({ id: "k" + Date.now(), name, prefix: key.slice(0, 7), created: Date.now(), last_used: null });
+    return { key, keys: devKeys };
+  }
+  return probe("services/chopper/keys", { method: "POST", body: JSON.stringify({ name }) });
+}
+export async function removeAgentKey(id: string): Promise<AgentKey[]> {
+  if (DEV_MODE) { const i = devKeys.findIndex((k) => k.id === id); if (i >= 0) devKeys.splice(i, 1); return devKeys; }
+  return (await probe<{ keys: AgentKey[] }>(`services/chopper/keys?id=${encodeURIComponent(id)}`, { method: "DELETE" })).keys;
+}

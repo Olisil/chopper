@@ -1,0 +1,75 @@
+import { describe, it, expect } from "vitest";
+import { serveMcp } from "../src/server/mcp";
+import { memoryStore } from "../src/server/store";
+import type { Who } from "../src/server/api";
+
+const KEY = "ck_" + "a".repeat(40), BASIC = "ck_" + "b".repeat(40);
+const people: Record<string, Who> = {
+  [KEY]: { id: "anna", role: "member", orgs: { acme: { name: "Acme", role: "owner" }, other: { name: "Other", role: "basic" } } },
+  [BASIC]: { id: "cia", role: "member", orgs: { acme: { name: "Acme", role: "basic" } } },
+};
+const store = memoryStore();
+let t = 1_000_000;
+let n = 0;
+async function call(key: string, name: string, args: object = {}, method = "tools/call") {
+  const req = new Request("https://x.se/chopper/api/mcp", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params: method === "tools/call" ? { name, arguments: args } : {} }) });
+  const res = await serveMcp(req, { store, who: async (k) => people[k] ?? null, base: "https://x.se/chopper", now: () => (t += 1000) });
+  const j: any = await res.json();
+  return { status: res.status, j, out: j.result?.structuredContent, err: j.result?.isError ? j.result.content[0].text : null };
+}
+
+describe("Chopper MCP", () => {
+  it("answers initialize and lists the tools", async () => {
+    const i = await call(KEY, "", {}, "initialize");
+    expect(i.j.result.serverInfo.name).toBe("chopper");
+    const l = await call(KEY, "", {}, "tools/list");
+    expect(l.j.result.tools.map((x: any) => x.name)).toContain("add_items");
+    expect((await call("ck_" + "z".repeat(40), "list_kitchens")).status).toBe(401);
+  });
+  it("builds a kitchen from a conversation: room, cabinets along a wall, a hob, style and a shopping list", async () => {
+    const c = await call(KEY, "create_kitchen", { name: "Testkök", org: "acme", width: 420, depth: 320, holes: [{ type: "window", wall: "C", width: 120 }, { type: "door", wall: "D", from_left: 20, width: 90 }] });
+    expect(c.err).toBeNull();
+    const id = c.out.kitchen_id;
+    expect(c.out.room.walls.map((w: any) => [w.wall, w.length, w.faces])).toEqual([["A", 420, "north"], ["B", 320, "east"], ["C", 420, "south"], ["D", 320, "west"]]);
+    expect(c.out.room.walls[2].holes[0]).toMatchObject({ type: "window", from_left: 150, width: 120 });
+    const a = await call(KEY, "add_items", { kitchen_id: id, items: [
+      { key: "m_b_d3", wall: "A", from_left: 0 }, { key: "m_b_door", wall: "A", w: 60 }, { key: "m_b_sink", wall: "A" }, { key: "m_w_door", wall: "A", from_left: 0, h: 80 },
+    ] });
+    expect(a.err).toBeNull();
+    const its = a.out.variant.items;
+    expect(its.map((i: any) => [i.key, i.wall, i.from_left])).toEqual([["m_b_d3", "A", 0], ["m_b_door", "A", 60], ["m_b_sink", "A", 120], ["m_w_door", "A", 0]]);
+    expect(its[0]).toMatchObject({ rot: 0, y: 30 }); // back to the north wall, front facing south into the room
+    expect(a.out.checks.filter((x: any) => x.title === "Krock")).toEqual([]);
+    const hob = await call(KEY, "add_items", { kitchen_id: id, items: [{ key: Object.keys((await import("../src/planner/catalog.js")).CAT).find((k) => (k as string).startsWith("hob")), on: 1 }] });
+    expect(hob.err).toBeNull();
+    expect(hob.out.variant.items[4].on).toBe(1);
+    const s = await call(KEY, "set_style", { kitchen_id: id, style: { fp: "ikea-havstorp", worktop: "ek", floor: "fiskben" }, palette_add: [{ name: "Salvia", color: "#9daa94" }] });
+    expect(s.out.variant.style).toMatchObject({ fp: "ikea-havstorp", worktop: "ek", floor: "fiskben", palette: [{ n: "Salvia", c: "#9DAA94" }] });
+    const u = await call(KEY, "update_items", { kitchen_id: id, changes: [{ item: 0, fp: "bs-flatoak" }, { item: 2, from_left: 300 }] });
+    expect(u.out.variant.items[0].fp).toBe("bs-flatoak");
+    expect(u.out.variant.items[2]).toMatchObject({ wall: "A", from_left: 300 });
+    const list = await call(KEY, "get_shopping_list", { kitchen_id: id });
+    expect(list.out.total_sek).toBeGreaterThan(3000);
+    expect(list.out.lines.some((l: any) => l.name.includes("Flat Oak"))).toBe(true);
+    const v = await call(KEY, "manage_variants", { kitchen_id: id, action: "copy", name: "Med ö" });
+    expect(v.out.variants.length).toBe(2);
+    const r = await call(KEY, "remove_items", { kitchen_id: id, variant: "Med ö", items: [3] });
+    expect(r.out.variant.items.length).toBe(4);
+    expect((await call(KEY, "get_kitchen", { kitchen_id: id })).out.variant.items.length).toBe(5); // the first variant is unchanged
+    expect((await store.versions(id)).length).toBeGreaterThan(3); // every change left a backup
+    // Basic in Acme: reads, can't change, can copy to their own
+    expect((await call(BASIC, "get_kitchen", { kitchen_id: id })).err).toBeNull();
+    expect((await call(BASIC, "add_items", { kitchen_id: id, items: [{ key: "m_b_door", wall: "B" }] })).err).toMatch(/Basic/);
+    const cp = await call(BASIC, "copy_kitchen", { kitchen_id: id });
+    expect(cp.out.can_edit).toBe(true);
+    expect((await call(KEY, "create_kitchen", { name: "x", org: "other" })).err).toMatch(/owner or Pro/);
+  });
+  it("explains mistakes so the agent can correct itself", async () => {
+    const c = await call(KEY, "create_kitchen", { name: "Fel", template: "galley" });
+    const id = c.out.kitchen_id;
+    expect((await call(KEY, "add_items", { kitchen_id: id, items: [{ key: "nope", wall: "A" }] })).err).toMatch(/Unknown catalog key/);
+    expect((await call(KEY, "add_items", { kitchen_id: id, items: [{ key: "m_b_door", wall: "Q" }] })).err).toMatch(/No wall "Q"/);
+    const w = await call(KEY, "add_items", { kitchen_id: id, items: [{ key: "m_b_door", wall: "A", w: 55 }] });
+    expect(w.out.warnings[0]).toMatch(/comes in/);
+  });
+});

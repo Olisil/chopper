@@ -477,3 +477,6 @@ h4.sub { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 #modal .ch-invite label.ch-check { display: flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; }
+.ck-new { border: 1px solid color-mix(in srgb, #1f5fa8 40%, transparent); background: color-mix(in srgb, #1f5fa8 6%, transparent); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.ck-line { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.ck-line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 12px; padding: 6px 8px; border-radius: 6px; background: var(--_theme---surface); border: 1px solid var(--_theme---border); }

@@ -6,7 +6,8 @@
  */
 import { handleApi } from "./server/api";
 import { verifyClerkToken } from "./server/jwt";
-import { chopperAccess } from "./server/access";
+import { chopperAccess, keyAccess } from "./server/access";
+import { serveMcp } from "./server/mcp";
 import { d1Store, type D1 } from "./server/store";
 
 interface Env {
@@ -17,6 +18,11 @@ interface Env {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    // MCP for AI agents: <mount>/api/mcp, with the key in the Authorization header or as the last part
+    const mcp = url.pathname.match(/^(.*)\/api\/mcp(?:\/(ck_[A-Za-z0-9]+))?\/?$/);
+    if (mcp) {
+      return serveMcp(request, { store: env.DB ? d1Store(env.DB) : null, who: (k) => keyAccess(k), base: `${url.origin}${mcp[1]}` }, mcp[2]);
+    }
     if (/\/api\//.test(url.pathname)) {
       try {
         const res = await handleApi(request, {
