@@ -56,6 +56,7 @@ function loadVariant(src) {
   V.sills = V.sills || {};
   V.measures = V.measures || [];
   sel = null; multi.clear();
+  if (R.room) renderRoom();
   refresh(true);
 }
 /** Writes the working variant back into the project. */
@@ -93,7 +94,7 @@ function restore(s) {
   const o = JSON.parse(s); V.items = o.items; V.style = o.style; V.sills = o.sills; V.measures = o.measures || [];
   const roomChanged = JSON.stringify(o.room) !== JSON.stringify(P.room);
   P.room = o.room;
-  if (roomChanged) { useRoom(); renderRoom(); validateRsel(); }
+  if (roomChanged) { useRoom(); renderRoom(); validateRsel(); } else renderRoom(); // golvets mönster följer stilen
   if (!V.items.find(i => i.id === sel)) sel = null;
   for (const id of [...multi]) if (!getItem(id)) multi.delete(id);
   markDirty(); refresh(true);
@@ -243,12 +244,31 @@ function fitKitchen() {
   let vw = w, vh = h; if (vw / vh < r) vw = vh * r; else vh = vw / r;
   setView({x: x + w / 2 - vw / 2, y: y + h / 2 - vh / 2, w: vw, h: vh});
 }
+// Golvets riktning i hela grader, 0–359 (oftast 0 eller 90): vrider brädornas, fiskbenets eller plattornas mönster.
+const normRot = v => ((Math.round(+v || 0) % 360) + 360) % 360;
+const floorRot = () => normRot(V?.style?.floorRot);
+// mönstret i planen: brädor som linjer, plattor som rutnät; terrazzo har inget mönster
+function floorPattern() {
+  const f = V?.style?.floor || DEFAULT_STYLE.floor, rot = floorRot();
+  // brädorna löper i nord–sydlig riktning vid 0° (som i 3D), 20 cm breda; fiskbenets stavar 8 cm
+  const wood = {ek: 20, fiskben: 8, fiskbenljus: 8}[f], tile = {klinker: 60, schack: 30}[f];
+  if (!wood && !tile) return '';
+  const d = wood || tile, line = `stroke="var(--line2)" stroke-width="0.5" opacity=".55"`;
+  // fiskben: brädorna ligger i 45° mot mönstrets riktning
+  const inner = f.startsWith('fiskben')
+    ? `<path d="M0 0 L${d} ${d} M${d} 0 L${2 * d} ${d}" ${line} fill="none"/>`
+    // två brädor per ruta med förskjutna skarvar, så att skarvarna inte bildar tvärgående linjer
+    : wood ? `<path d="M0 0 V${d * 6} M${d} 0 V${d * 6} M0 ${d * 1.5} H${d} M${d} ${d * 4.5} H${2 * d}" ${line} fill="none"/>` : `<path d="M0 0 H${d} M0 0 V${d}" ${line} fill="none"/>`;
+  const pw = wood ? 2 * d : d, ph = wood && !f.startsWith('fiskben') ? d * 6 : d;
+  return `<pattern id="floorpat" width="${pw}" height="${ph}" patternUnits="userSpaceOnUse" patternTransform="rotate(${rot})">${inner}</pattern>`;
+}
 function renderRoom() {
   const g = $('g-room'), r = R.room;
   const Pt = pts => pts.map(p => p.join(',')).join(' ');
   let s = `<rect x="-20000" y="-20000" width="50000" height="50000" fill="var(--outside)"/>`;
   for (const a of r.areas) if (a.kind === 'floor') s += `<polygon points="${Pt(a.poly)}" fill="var(--floor)"/>`;
   s += `<polygon points="${Pt(r.kitchen)}" fill="var(--kfloor)"/>`;
+  const fp = floorPattern(); if (fp) s += `<defs>${fp}</defs><polygon points="${Pt(r.kitchen)}" fill="url(#floorpat)" pointer-events="none"/>`;
   for (const a of r.areas) {
     if (a.kind === 'tile') s += `<polygon points="${Pt(a.poly)}" fill="var(--wcfloor)"/>`;
     if (a.kind === 'stair') s += `<polygon points="${Pt(a.poly)}" fill="url(#stairs)" stroke="var(--line2)" stroke-dasharray="4 3"/>`;
@@ -1387,7 +1407,9 @@ function renderProps() {
   }
   if (def.kind === 'light') {
     const dim = it.dim ?? 100;
-    h += `<p class="meta">${def.lm ? `${def.lm * (def.mount === 'track' ? lightSpots(it, def) / (def.spots || 1) : def.mount === 'linear' ? W(it) / 100 : 1) | 0} lm · ` : ''}${def.beam}° · ${def.cct} K${def.adj ? ` · riktbar ${def.adj}°` : ''}</p>`;
+    // lm är per armatur, per spot för skenor och per meter för ljusprofiler
+    h += `<p class="meta">${def.lm ? `${def.lm * (def.mount === 'track' ? lightSpots(it, def) : def.mount === 'linear' ? W(it) / 100 : 1) | 0} lm · ` : ''}${def.beam}° spridning · ${def.cct} K${def.cri ? ` · Ra ${def.cri}` : ''}${def.adj ? ` · riktbar ${def.adj}°` : ''}</p>`
+      + (def.spec ? `<p class="hint">Ljuskälla enligt datablad: ${esc(def.spec)}.</p>` : '');
     h += `<label>Ljusstyrka<span class="row"><input type="range" id="p-dim" min="0" max="100" step="5" value="${dim}"><output id="p-dim-o">${dim} %</output></span></label>`;
     if (def.adj) {
       h += `<label>Lutning<span class="row"><input type="range" id="p-tilt" min="0" max="${def.adj}" step="1" value="${Math.min(def.adj, it.tilt ?? 0)}"><output id="p-tilt-o">${Math.min(def.adj, it.tilt ?? 0)}°</output></span></label>`;
@@ -1624,6 +1646,7 @@ function renderStylePanel() {
     + `<div class="palette"><small>Egna färger</small><div class="sws">${pal.map((c, i) => `<span class="swp"><button type="button" class="sw" data-scol="${esc(c.c)}" style="${swatchCss(c.c)}" title="${esc(c.n)}: använd på hela köket" aria-label="${esc(c.n)}"></button><button type="button" class="x" data-paldel="${i}" title="Ta bort ${esc(c.n)}" aria-label="Ta bort ${esc(c.n)}">×</button></span>`).join('') || '<span class="muted">Inga än</span>'}</div>
       <div class="row colrow"><input type="color" id="pal-hex" value="#9DAA94" aria-label="Ny egen färg"><input class="z-input" id="pal-name" placeholder="Namn, t.ex. NCS S 3010-G30Y" aria-label="Namn på färgen"><button type="button" class="z-tool" id="pal-add">Lägg till</button></div></div>`;
   $('style').innerHTML = head + Object.entries(names).map(([k, n]) => `<label>${n}<select data-s="${k}">${STYLE_OPTIONS[k].map(([v, t]) => `<option value="${v}"${(V.style[k] ?? DEFAULT_STYLE[k]) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
+      + (k === 'floor' ? `<label>Golvets riktning, °<span class="row rotrow"><input class="z-input" type="number" data-s="floorRot" min="-359" max="359" step="1" value="${floorRot()}" aria-label="Golvets riktning i grader"><button type="button" class="z-tool" data-rot90 title="Vrid golvet 90°" aria-label="Vrid golvet 90°">+90°</button></span></label>` : '')
       + (k === 'front' && V.style.front === 'egen' ? `<label>Egen färg<span class="row"><input type="color" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" aria-label="Luckornas färg"><input class="z-input hex" data-s="frontColor" value="${esc(V.style.frontColor || DEFAULT_STYLE.frontColor)}" maxlength="7" aria-label="Färgkod"></span></label>` : '')).join('')
     + (R.room.editable ? '' : R.room.windows.filter(w => !w.other).map(w => `<label>Bröstning ${esc(w.name.replace('Fönster ', '').replace(' (kök)', ''))} (cm)<input class="z-input" type="number" data-sill="${w.id}" min="0" max="150" value="${V.sills[w.id] ?? w.sill}"></label>`).join(''));
 }
@@ -2008,6 +2031,8 @@ export async function start(root, ctx) {
       commit(before); renderStylePanel();
     } else if (del) {
       const before = snapshot(), i = +del.dataset.paldel; V.style.palette = (V.style.palette || []).filter((_, j) => j !== i); commit(before); renderStylePanel();
+    } else if (e.target.closest('[data-rot90]')) {
+      const before = snapshot(); V.style.floorRot = normRot(floorRot() + 90); commit(before); renderStylePanel(); renderRoom();
     } else if (e.target.id === 'pal-add') {
       const before = snapshot(), cc = $('pal-hex').value, n = ($('pal-name').value || '').trim() || cc.toUpperCase();
       addOwnColor(n, cc); commit(before); renderStylePanel(); renderProps();
@@ -2018,9 +2043,11 @@ export async function start(root, ctx) {
     const s = e.target.dataset.s, w = e.target.dataset.sill, before = snapshot();
     if (s === 'fp') { V.style.fp = e.target.value; delete V.style.fcol; commit(before); renderStylePanel(); renderCatalog(); return; }
     if (s === 'frontColor' && !/^#[0-9a-f]{6}$/i.test(e.target.value)) return toast('Skriv färgen som #rrggbb');
-    if (s) V.style[s] = e.target.value;
+    if (s === 'floorRot') { V.style.floorRot = normRot(e.target.value); e.target.value = V.style.floorRot; }
+    else if (s) V.style[s] = e.target.value;
     if (w) V.sills[w] = +e.target.value;
     commit(before);
+    if (s === 'floor' || s === 'floorRot') renderRoom();
   });
   $('var-sel').addEventListener('change', e => switchVariant(e.target.value));
   $('var-add').addEventListener('click', () => variantDialog(true));

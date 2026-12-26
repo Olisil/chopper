@@ -287,11 +287,12 @@ export async function import3D() {
   const LUX = 0.0025;          // lumen → scenens ljusenheter (solen är 4,2)
   const MAX_SOURCES = 28;      // fler ljuskällor än så ritas bara som armaturer
   let sources = 0, shadowed = 0;
-  const kelvin = k => k <= 2700 ? '#ffd2a0' : k <= 3000 ? '#ffdcb2' : '#fff0dc';
+  // ljusets färg efter färgtemperaturen (dämpad så att vitbalansen i bilden blir rimlig)
+  const kelvin = k => k <= 2200 ? '#ffc58a' : k <= 2700 ? '#ffd2a0' : k <= 3000 ? '#ffdcb2' : k <= 3500 ? '#ffe6c8' : '#fff0dc';
   function lightFixture(g, it, def, w, d, h) {
     const m = def.mount, ceil = R.room.height * M, dim = Math.max(0, Math.min(100, it.dim ?? 100)) / 100;
     const body = mat('lf' + def.color, () => std(def.color, 0.45, /#1|#2/.test(def.color) ? 0.3 : 0.6));
-    const glow = mat('lg' + Math.round(dim * 20), () => new THREE.MeshBasicMaterial({color: new THREE.Color(kelvin(2700)).multiplyScalar(0.25 + 0.75 * dim)}));
+    const glow = mat('lg' + def.cct + ':' + Math.round(dim * 20), () => new THREE.MeshBasicMaterial({color: new THREE.Color(kelvin(def.cct)).multiplyScalar(0.25 + 0.75 * dim)}));
     const tilt = rad(Math.min(def.adj || 0, it.tilt ?? 0)), aim = rad(it.aim ?? 0);
     const dir = new THREE.Vector3(Math.sin(aim) * Math.sin(tilt), -Math.cos(tilt), Math.cos(aim) * Math.sin(tilt));
     const lm = (def.lm || 400) * dim, half = rad((def.beam || 36) / 2);
@@ -299,8 +300,12 @@ export async function import3D() {
     const spot = (x, y, z, lumens, dv = dir) => {
       if (lumens <= 0 || sources >= MAX_SOURCES) return;
       sources++;
-      const cd = lumens / (2 * Math.PI * (1 - Math.cos(half))) * LUX;
-      const L = new THREE.SpotLight(kelvin(def.cct), cd, 0, Math.min(1.45, half * 1.25), 0.45, 2);
+      // Spridningsvinkeln i databladen är vinkeln där ljuset fallit till hälften (FWHM). three.js tonar ut
+      // mellan angle·(1-penumbra) och angle, så hälften nås vid angle·(1-penumbra/2): med penumbra 0,5
+      // blir angle = halva spridningen / 0,75. Ljusstyrkan i mitten räknas så att flödet stämmer.
+      const P = 0.5, cone = Math.min(1.5, half / (1 - P / 2));
+      const cd = lumens / (2 * Math.PI * (1 - Math.cos(Math.min(1.45, half * 1.12)))) * LUX;
+      const L = new THREE.SpotLight(kelvin(def.cct), cd, 0, cone, P, 2);
       L.position.set(x, y, z); L.target.position.set(x + dv.x, y + dv.y, z + dv.z);
       if (shadowed < 6) { shadowed++; L.castShadow = true; L.shadow.mapSize.set(512, 512); L.shadow.bias = -0.0006; L.shadow.camera.near = 0.05; }
       g.add(L, L.target);
@@ -859,7 +864,10 @@ export async function import3D() {
     // väggar med fönster: där är det kortklippt gräs
     const fw = (bw + pad * 2) * M, fh = (bh + pad * 2) * M;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), fm);
-    const uv = floor.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * fw / (fm.map?.userData.meters || 1), uv.getY(i) * fh / (fm.map?.userData.meters || 1));
+    // golvets riktning (Stil → Golvets riktning): mönstret vrids runt rummets mitt. Planens y går söderut
+    // men golvplanets v norrut, så vinkeln byter tecken för att vridningen ska bli samma som i planen.
+    const rot = -(((Math.round(+V.style.floorRot || 0) % 360) + 360) % 360) * Math.PI / 180, cr = Math.cos(rot), sr = Math.sin(rot), mt = fm.map?.userData.meters || 1;
+    const uv = floor.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) { const u = (uv.getX(i) - 0.5) * fw / mt, v = (uv.getY(i) - 0.5) * fh / mt; uv.setXY(i, u * cr - v * sr, u * sr + v * cr); }
     floor.rotation.x = -Math.PI / 2; floor.position.set((bx + bw / 2) * M, 0, (by + bh / 2) * M); floor.receiveShadow = true; roomG.add(floor);
     const gm = mat('grassM', () => std('#ffffff', 0.95, 0, {map: grassTex()}));
     for (const poly of grassAreas(ROOM, [bx - pad, by - pad, bx + bw + pad, by + bh + pad])) { const f = planeFromPoly(poly, gm, 0.001); f.receiveShadow = true; roomG.add(f); }
@@ -958,11 +966,24 @@ export async function import3D() {
     dag: {sky: ['#9ec4ec', '#d8d4cc'], env: 1.0, sun: 4.2, lamps: 0, exp: 1.0},
     mulet: {sky: ['#d8dde2', '#bdbab3'], env: 1.6, sun: 0, lamps: 0, exp: 1.15},
     kvall: {sky: ['#1b2840', '#3a352f'], env: 0.25, sun: 0, lamps: 9, exp: 1.1},
+    natt: {sky: ['#04060b', '#0a0908'], env: 0.012, sun: 0, lamps: 9, exp: 1.1},
   };
   let lightMode = 'dag';
+  // Med ljusstudien på följer dagsljuset solens höjd: full dag när solen står över 6°, skymning
+  // ner till -8° (borgerlig skymning) och natt därunder, då himlen är svart och inget dagsljus
+  // kommer in. Kvällsläget är alltid kväll.
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  function preset() {
+    const L = LIGHTS[lightMode], S = sunState();
+    if (!S.on || lightMode === 'kvall') return {...L, day: 1};
+    const a = S.alt / (Math.PI / 180), day = smooth(-8, 6, a), N = LIGHTS.natt;
+    const mix = (c0, c1) => '#' + new THREE.Color(c1).lerp(new THREE.Color(c0), day).getHexString();
+    return {sky: [mix(L.sky[0], N.sky[0]), mix(L.sky[1], N.sky[1])], env: N.env + (L.env - N.env) * day, sun: L.sun * smooth(-1, 8, a),
+      lamps: N.lamps * (1 - smooth(-6, 2, a)), exp: N.exp + (L.exp - N.exp) * day, day};
+  }
   function buildLights() {
     lightG.clear(); lamps = [];
-    const L = LIGHTS[lightMode];
+    const L = preset();
     // Himmelsljuset och omgivningen skuggas inte av taket, så de hålls lägre än solen: annars ser
     // köket lika ljust ut inne som ute och taket verkar inte skugga.
     hemi = new THREE.HemisphereLight(L.sky[0], L.sky[1], L.env * 0.42); lightG.add(hemi);
@@ -978,7 +999,7 @@ export async function import3D() {
     if (S.on && lightMode === 'dag') {
       const dist = Math.max(14, ext * 2), c = Math.cos(S.alt);
       sun.position.set(CX + S.toSun[0] * dist * c, Math.max(0.2, dist * Math.sin(S.alt)), CZ + S.toSun[1] * dist * c);
-      if (S.alt <= 0) sun.intensity = 0;
+      if (S.alt <= -0.02) sun.intensity = 0;
     }
     lightG.add(sun, sun.target); sun.visible = L.sun > 0 && sun.intensity > 0;
     // de egna lamporna lyser när köket har några; annars några takljus i ett rutnät i kvällsljuset
@@ -1128,7 +1149,7 @@ export async function import3D() {
     const q = $('pt-q').value; target = {fast: 150, normal: 500, hog: 1500}[q];
     pt.renderScale = {fast: 0.5, normal: 0.75, hog: 1}[q];
     pt.bounces = q === 'fast' ? 4 : 7; pt.transmissiveBounces = 6; pt.filterGlossyFactor = 0.5; pt.multipleImportanceSampling = true;
-    const L = LIGHTS[lightMode];
+    const L = preset();
     const grad = new PT.GradientEquirectTexture(); grad.topColor.set(L.sky[0]); grad.bottomColor.set(L.sky[1]); grad.exponent = 2; grad.update();
     scene.environment = grad; scene.background = grad; scene.environmentIntensity = L.env; scene.backgroundIntensity = 1;
     hemi.visible = false;
@@ -1148,7 +1169,7 @@ export async function import3D() {
   }
   $('pt-go').addEventListener('click', () => ptOn ? stopPT() : startPT());
   $('pt-light').addEventListener('change', e => { lightMode = e.target.value; const was = ptOn; if (was) stopPT(); buildLights(); if (was) startPT(); });
-  $('pt-exp').addEventListener('input', e => { expo = +e.target.value; renderer.toneMappingExposure = LIGHTS[lightMode].exp * expo; if (pt && ptOn) pt.reset?.(); });
+  $('pt-exp').addEventListener('input', e => { expo = +e.target.value; renderer.toneMappingExposure = preset().exp * expo; if (pt && ptOn) pt.reset?.(); });
   $('pt-save').addEventListener('click', async () => {
     const blob = await new Promise(r => renderer.domElement.toBlob(r, 'image/png'));
     if (!blob) return toast('Ingen bild att spara');
@@ -1322,7 +1343,7 @@ export async function import3D() {
     dispose() { cancelAnimationFrame(raf); renderer.dispose(); renderer.domElement.remove(); window.K3D = null; },
     sceneDirty() { dirty = true; },
     /** Only the sun moved (light study month, time, place or north): move it without rebuilding the kitchen. */
-    sunChanged() { if (!visible) { dirty = true; return; } buildLights(); if (pt && ptOn) { pt.updateLights?.(); pt.reset?.(); pt.pausePathTracing = false; } },
+    sunChanged() { if (!visible) { dirty = true; return; } if (ptOn) { stopPT(); startPT(); } else buildLights(); },
     /** A light's dimmer or direction changed elsewhere (the properties panel): redraw just that light. */
     lightChanged(id) { if (!visible) return; rebuildItem(id); shownKey = ''; },
     /** Where an item's light fittings are on the screen (client px), or null when it has none in view. */

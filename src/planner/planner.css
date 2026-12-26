@@ -544,3 +544,8 @@ h4.sub { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-
 .lhud .lh-pow { all: unset; cursor: pointer; padding: 2px 9px; border-radius: 99px; font-weight: 600; background: #444; color: #fff; }
 .lhud .lh-pow.on { background: #e3a008; color: #3a2a00; }
 .lhud small { color: var(--_theme---text-muted); }
+
+/* golvets riktning: tal och knapp på samma rad i stilpanelens halva kolumn */
+.rotrow { display: flex; gap: 6px; align-items: center; }
+.rotrow input { flex: 1; min-width: 0; }
+.rotrow .z-tool { flex: none; padding: 0 8px; }

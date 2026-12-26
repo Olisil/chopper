@@ -291,7 +291,7 @@ export const TOOLS: Tool[] = [
     async run(_c, a) {
       const q = String(a.query || "").toLowerCase();
       const items = (cat.CATALOG as any[]).filter((x) => (!q || `${x.name} ${x.cat} ${x.key}`.toLowerCase().includes(q)) && (!a.kind || x.kind === a.kind) && (a.brand !== "ikea" || x.brand === "IKEA") && (a.brand !== "free" || x.brand !== "IKEA"))
-        .map((x) => ({ key: x.key, name: x.name, group: x.cat, kind: x.kind, ...(x.brand ? { brand: x.brand } : {}), w: x.w, d: x.d, h: x.h, z0: x.z0, ...(x.widths ? { widths: x.widths } : {}), ...(x.depths ? { depths: x.depths } : {}), ...(x.heights ? { frame_heights: x.heights } : {}), ...(x.custom || x.free ? { any_size: true } : {}), ...(x.fixed ? { fixed: true } : {}), ...(x.info ? { info: x.info } : {}) }));
+        .map((x) => ({ key: x.key, name: x.name, group: x.cat, kind: x.kind, ...(x.brand ? { brand: x.brand } : {}), w: x.w, d: x.d, h: x.h, z0: x.z0, ...(x.widths ? { widths: x.widths } : {}), ...(x.depths ? { depths: x.depths } : {}), ...(x.heights ? { frame_heights: x.heights } : {}), ...(x.custom || x.free ? { any_size: true } : {}), ...(x.fixed ? { fixed: true } : {}), ...(x.kind === "light" ? { light: { mount: x.mount, lumen: x.lm, lumen_per: x.mount === "track" ? "spot" : x.mount === "linear" ? "metre" : "fixture", beam_deg: x.beam, cct_k: x.cct, cri: x.cri, tilt_max_deg: x.adj || 0, spec: x.spec } } : {}), ...(x.info ? { info: x.info } : {}) }));
       const out: Record<string, unknown> = { items };
       if (a.include_fronts) {
         out.fronts = (fronts.FRONTS as any[]).map((f) => ({ fp: f.id, maker: fronts.MAKERS[f.maker].name, name: f.name, material: f.material, style: f.style, price_60x80_sek: f.p, approx: !!f.approx, any_colour: !!f.custom, colours: f.colors.map((x: any[]) => ({ name: x[0], color: x[1] })) }));
@@ -398,14 +398,15 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "set_style", title: "Kitchen style", write: true,
-    description: "Sets the look of the whole variant: fp (front for all cabinets, e.g. ikea-havstorp), fcol (its colour), or for fp 'fri' front (colour key) and frontstyle; finish, handle, worktop, floor, splash, wall. Also adds own colours to the palette (palette_add) and the variant's note.",
-    inputSchema: S({ kitchen_id: KITCHEN, variant: VARIANT, style: { type: "object", additionalProperties: true, description: "fp, fcol, front, frontColor (#hex for front 'egen'), frontstyle, finish, handle, worktop, floor, splash, wall" }, palette_add: { type: "array", items: S({ name: str("Colour name"), color: str("#hex") }, ["name", "color"]) }, note: str("Variant description.") }, ["kitchen_id"]),
+    description: "Sets the look of the whole variant: fp (front for all cabinets, e.g. ikea-havstorp), fcol (its colour), or for fp 'fri' front (colour key) and frontstyle; finish, handle, worktop, floor and floorRot (direction of the planks or tiles in whole degrees), splash, wall. Also adds own colours to the palette (palette_add) and the variant's note.",
+    inputSchema: S({ kitchen_id: KITCHEN, variant: VARIANT, style: { type: "object", additionalProperties: true, description: "fp, fcol, front, frontColor (#hex for front 'egen'), frontstyle, finish, handle, worktop, floor, floorRot (whole degrees the floor pattern is turned, usually 0 or 90), splash, wall" }, palette_add: { type: "array", items: S({ name: str("Colour name"), color: str("#hex") }, ["name", "color"]) }, note: str("Variant description.") }, ["kitchen_id"]),
     async run(c, a) {
       const r = await rowFor(c, a.kitchen_id, true), d = parse(r), v = pickVariant(d, a.variant);
       const st = { ...cat.DEFAULT_STYLE, ...(v.style || {}) }, opts = cat.STYLE_OPTIONS;
       for (const [k, val] of Object.entries((a.style || {}) as Record<string, any>)) {
         if (k === "fp") { if (val && !fronts.FRONT[val]) throw new ToolError(`Unknown front "${val}".`); st.fp = val || "fri"; delete st.fcol; }
         else if (k === "fcol" || k === "frontColor") { if (!/^#[0-9a-f]{6}$/i.test(String(val)) && !/^wood:|^steel$/.test(String(val))) throw new ToolError(`${k} needs a #hex colour or wood:…`); st[k] = val; }
+        else if (k === "floorRot") { const n = Math.round(Number(val)); if (!Number.isFinite(n)) throw new ToolError("floorRot needs whole degrees, e.g. 0 or 90."); st.floorRot = ((n % 360) + 360) % 360; }
         else if (opts[k]) { if (!opts[k].some((o: any[]) => o[0] === val)) throw new ToolError(`${k} can be ${opts[k].map((o: any[]) => o[0]).join(", ")}.`); st[k] = val; }
         else throw new ToolError(`Unknown style "${k}".`);
       }

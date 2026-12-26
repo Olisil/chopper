@@ -101,8 +101,8 @@ describe("Chopper MCP", () => {
       { key: "hal_optic_track", x: 200, y: 60, w: 260 }, { key: "ik_mittled_list60", wall: "A", from_left: 100 } ] });
     expect(a.err).toBeNull();
     const L = a.out.variant.items.filter((i: any) => i.kind === "light");
-    expect(L.find((i: any) => i.key === "sm_smart_kup82").z0).toBe(258);      // i taket: 260 − 2
-    expect(L.find((i: any) => i.key === "hal_optic_track").z0).toBe(251);     // skenan också
+    expect(L.find((i: any) => i.key === "sm_smart_kup82").z0).toBe(259);      // i taket: 260 − 1 (armaturens höjd)
+    expect(L.find((i: any) => i.key === "hal_optic_track").z0).toBe(250.7);   // skenan också: 260 − 9,3
     expect(L.find((i: any) => i.key === "hal_globe_pendant").z0).toBe(160);   // pendeln där den hänger
     expect(a.out.checks.filter((c: any) => c.title === "Krock")).toHaveLength(0);
     const kup = L.find((i: any) => i.key === "sm_smart_kup82").item;
@@ -113,5 +113,16 @@ describe("Chopper MCP", () => {
     expect(txt).toContain("Belysning");
     expect(txt).toContain("Smart Kup 82");
     expect(txt).toContain("4 spotar"); // 260 cm skena: en spot per ~65 cm
+    const cat = (await call(KEY, "get_catalog", { query: "Minude" })).out;
+    expect(JSON.stringify(cat)).toContain('"beam_deg":29');
+  });
+  it("turns the floor pattern in whole degrees", async () => {
+    const id = (await call(KEY, "create_kitchen", { name: "Golv", width: 400, depth: 300 })).out.kitchen_id;
+    const r = await call(KEY, "set_style", { kitchen_id: id, style: { floor: "fiskben", floorRot: 89.6 } });
+    expect(r.err).toBeNull();
+    const k = (await call(KEY, "get_kitchen", { kitchen_id: id })).out;
+    expect(JSON.stringify(k)).toContain('"floorRot":90');
+    expect((await call(KEY, "set_style", { kitchen_id: id, style: { floorRot: -90 } })).err).toBeNull();
+    expect(JSON.stringify((await call(KEY, "get_kitchen", { kitchen_id: id })).out)).toContain('"floorRot":270');
   });
 });

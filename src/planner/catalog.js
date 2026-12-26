@@ -15,7 +15,7 @@ export const STYLE_OPTIONS = {
 };
 STYLE_OPTIONS.handle.push(...IKEA_HANDLES.map(([k, n]) => [k, n]));
 STYLE_OPTIONS.worktop.push(...IKEA_WORKTOPS.map(([k, n, spec]) => [k, n, spec]));
-export const DEFAULT_STYLE = {front:'vit', frontstyle:'slat', finish:'matt', frontColor:'#D9CFA6', handle:'stal', worktop:'kvarts', floor:'ek', splash:'kakel', wall:'vit'};
+export const DEFAULT_STYLE = {front:'vit', frontstyle:'slat', finish:'matt', frontColor:'#D9CFA6', handle:'stal', worktop:'kvarts', floor:'ek', floorRot:0, splash:'kakel', wall:'vit'};
 
 // ---------- Katalog ----------
 // kind styr ritning/3D, snap: wall | free | inset, need = fri yta framför (cm), tags för kontroller
