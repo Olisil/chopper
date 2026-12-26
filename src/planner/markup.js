@@ -56,7 +56,7 @@ export const MARKUP = (services) => `
         <button class="z-tool" id="fit">Visa köket</button>
         <button class="z-tool only-plan" id="t-measure" title="Mät avstånd i planen (M)">Mät</button>
         <button class="z-tool only-plan" id="t-mclear" hidden title="Ta bort alla mått i varianten">Rensa mått</button>
-        <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label>
+        <label class="only-plan"><input type="checkbox" id="t-upper" checked> Väggskåp</label><label class="only-plan"><input type="checkbox" id="t-lights" checked> Belysning</label>
         <label class="only-plan"><input type="checkbox" id="t-tri" checked> Arbetstriangel</label>
         <label><input type="checkbox" id="t-sun"> Ljusstudie</label>
       </div>

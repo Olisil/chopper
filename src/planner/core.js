@@ -7,13 +7,22 @@ export const rad = d => d * Math.PI / 180;
 export const defOf = item => CAT[item.key];
 export const W = item => item.w ?? defOf(item).w;
 export const D = item => item.d ?? defOf(item).d;
-export const Z0 = item => item.z0 ?? defOf(item).z0;
+// Lampor i taket sitter alltid mot innertaket, hur högt taket än är; pendlar hänger där de hänger, men aldrig genom taket.
+export const onCeiling = item => { const d = defOf(item); return d.kind === 'light' && d.snap === 'ceiling' && d.mount !== 'pendant'; };
+export const Z0 = item => {
+  const d = defOf(item);
+  if (d.kind === 'light' && d.snap === 'ceiling' && R.room) {
+    const top = R.room.height - (item.h ?? d.h);
+    return d.mount === 'pendant' ? Math.min(item.z0 ?? d.z0, top) : top;
+  }
+  return item.z0 ?? d.z0;
+};
 export const H = item => item.h ?? (defOf(item).kind === 'partition' && R.room ? R.room.height : defOf(item).h);
 export const kindOf = item => defOf(item).kind;
 export const tagsOf = item => defOf(item).tags || [];
 // Det som står på golvet och tar plats framför skåp och i passager. Apparater och krukväxter på
 // bänken eller fönsterbänken räknas inte; en stor kruka på golvet gör det.
-export const isFloorItem = item => Z0(item) < 100 && !['hob','sink','appliance'].includes(kindOf(item)) && !(kindOf(item) === 'plant' && Z0(item) > 0);
+export const isFloorItem = item => Z0(item) < 100 && !['hob','sink','tap','appliance','light'].includes(kindOf(item)) && !(kindOf(item) === 'plant' && Z0(item) > 0);
 export const isRun = item => ['base','island'].includes(kindOf(item));
 /** Corner radii of a table in local corners [back-left, back-right, front-right, front-left], each at most half the shortest side. */
 export function radiiOf(item) {
@@ -94,7 +103,9 @@ export function snapPoints(items, except) {
   const pts = [];
   for (const [a] of R.segs) pts.push(a);
   for (const w of [...(R.room?.windows || []), ...(R.room?.openings || [])]) pts.push([w.x, w.y], [w.x + w.w, w.y], [w.x + w.w, w.y + w.h], [w.x, w.y + w.h]);
-  for (const o of items) if (o !== except && !['hob','sink'].includes(kindOf(o))) pts.push(...footprint(o));
+  for (const o of items) if (o !== except && !['hob','sink','tap'].includes(kindOf(o)) && (kindOf(o) !== 'light' || (except && kindOf(except) === 'light'))) pts.push(...footprint(o));
+  // lampor i taket fäster mot varandras mitt, så att de hamnar på rad
+  if (except && kindOf(except) === 'light') for (const o of items) if (o !== except && kindOf(o) === 'light') pts.push([o.x, o.y]);
   return pts;
 }
 // Fritt placerade objekt (bord, öar): kanterna och mitten fäster mot väggar, fönster och andra objekt.
@@ -236,7 +247,7 @@ export function landing(inset, items, runs) {
   let left = a - run.min, right = run.max - b;
   // andra insatser i samma löp skär av
   for (const o of items) {
-    if (o === inset || !['hob','sink'].includes(kindOf(o))) continue;
+    if (o === inset || !['hob','sink','tap'].includes(kindOf(o))) continue;
     const h = hostOf(o, items); if (!h || !run.items.includes(h)) continue;
     const [ox] = toLocal(ref, o.x, o.y), oa = ox - W(o) / 2, ob = ox + W(o) / 2;
     if (ob <= a) left = Math.min(left, a - ob);
@@ -257,7 +268,7 @@ export function runChecks(V) {
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
     const a = items[i], b = items[j], ka = kindOf(a), kb = kindOf(b);
     const pair = [ka, kb].sort().join('+');
-    if (['hob','sink','plant'].includes(ka) || ['hob','sink','plant'].includes(kb)) continue; // växter får stå där de står
+    if (['hob','sink','tap','plant','light'].includes(ka) || ['hob','sink','tap','plant','light'].includes(kb)) continue; // växter och lampor får sitta där de sitter
     // stolar och barstolar får stå in under bord, öar och bänkskivor; en fri bänkskiva får ligga på en ö eller bänk
     const seat = k => ['chair','stool'].includes(k), surface = k => ['roundtable','table','tabletop','top','island','bench'].includes(k);
     if ((seat(ka) && (surface(kb) || seat(kb))) || (seat(kb) && surface(ka))) continue;
@@ -267,7 +278,7 @@ export function runChecks(V) {
       add('err', 'Krock', `${defOf(a).name} och ${defOf(b).name} går in i varandra.`, [a.id, b.id], {type:'hit', ids:[a.id, b.id]});
   }
   for (const a of items) {
-    if (!['partition','door','plant'].includes(kindOf(a)) && R.room.walls.some(P => polyIntersectsPoly(footprint(a, 1.2), P)))
+    if (!['partition','door','plant','light','tap'].includes(kindOf(a)) && R.room.walls.some(P => polyIntersectsPoly(footprint(a, 1.2), P)))
       add('err', 'Går in i vägg', `${defOf(a).name} sticker in i en vägg.`, [a.id], {type:'hit', ids:[a.id]});
   }
   // 2 Fri yta framför skåp och vitvaror
@@ -339,7 +350,7 @@ export function runChecks(V) {
     if (!zone) continue;
     const over = [];
     for (const a of items) {
-      if (['hob','sink','chair','stool','table','roundtable','door'].includes(kindOf(a))) continue;
+      if (['hob','sink','tap','light','chair','stool','table','roundtable','door'].includes(kindOf(a))) continue;
       if (!polyIntersectsPoly(footprint(a, 1), zone)) continue;
       const top = Z0(a) + H(a);
       if (['tall','wall','hood','shelf','partition','shelfwall'].includes(kindOf(a)) && top > sill && Z0(a) < w.head)

@@ -11,7 +11,7 @@ import { orgsDialog } from './orgs.js';
 import { connectDialog } from './connect.js';
 import { printDialog as openPrint } from './print.js';
 import { chopperLogo } from './shell.js';
-import { frontSizes } from './fronts.js';
+import { frontSizes, lightSpots } from './fronts.js';
 
 // ---------- Tillstånd ----------
 export const $ = id => document.getElementById(id);
@@ -45,7 +45,7 @@ let undoStack = [], redoStack = [];
 let checks = {list: [], marks: [], tri: null, runs: []};
 let view = {x: 0, y: 0, w: 100, h: 100};
 let mode = '2d';
-const ui = {showUpper: true, showTri: true, measure: false, sun: {on: false, month: new Date().getMonth() + 1, minutes: 14 * 60}};
+const ui = {showUpper: true, showLights: true, showTri: true, measure: false, sun: {on: false, month: new Date().getMonth() + 1, minutes: 14 * 60}};
 let svg = null;
 
 function useRoom() { setRoom(compileRoom(P.room)); if (ui.sun.on && $('sunbar')) renderSunPanel(); }
@@ -118,7 +118,7 @@ export const selList = () => selIds();
 function moveStart(id, px, py) {
   const it = getItem(id), ids = selIds().includes(id) ? selIds() : [id];
   const lead = new Set(ids), kids = [];
-  for (const o of V.items) if (['hob','sink'].includes(kindOf(o)) && !lead.has(o.id)) { const h = hostOf(o, V.items); if (h && lead.has(h.id)) kids.push(o); }
+  for (const o of V.items) if (['hob','sink','tap'].includes(kindOf(o)) && !lead.has(o.id)) { const h = hostOf(o, V.items); if (h && lead.has(h.id)) kids.push(o); }
   const group = [...ids.filter(x => x !== id).map(getItem), ...kids].map(o => ({o, x: o.x, y: o.y}));
   return {type: 'item', id, dx: it.x - px, dy: it.y - py, x0: it.x, y0: it.y, group, before: snapshot(), moved: false};
 }
@@ -138,6 +138,11 @@ export const edit3D = {
   resizeStart(id, side) { return startResize(getItem(id), side); },
   resize(d, px, py, free) { doResize(d, px, py, free); },
   end(d) { if (d.moved) { commit(d.before); renderProps(); } },
+  // lampans ljusstyrka och riktning, från panelen som visas när pekaren är över lampan i 3D
+  lightStart(id) { return {id, before: snapshot(), moved: false}; },
+  lightSet(d, patch) { const it = getItem(d.id); if (!it) return; Object.assign(it, patch); d.moved = true; renderItems(); if (sel === d.id) renderProps(); },
+  lightEnd(d) { if (d.moved) commit(d.before); },
+  item: id => getItem(id),
 };
 
 function refresh(full) {
@@ -221,7 +226,7 @@ function renderHandles() {
     s += `<rect class="hdl side" data-side="${side}" x="${cx - (horiz ? len / 2 : th / 2)}" y="${cy - (horiz ? th / 2 : len / 2)}" width="${horiz ? len : th}" height="${horiz ? th : len}" rx="${th / 2}" style='cursor:${arrowCursor(rot + (horiz ? 90 : 0))}'><title>Dra för att ändra ${side === 'l' || side === 'r' ? 'längden' : 'djupet'}</title></rect>`;
   }
   // vridzoner strax utanför hörnen
-  if (!['hob', 'sink'].includes(kindOf(it))) for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+  if (!['hob', 'sink', 'tap'].includes(kindOf(it)) && !(kindOf(it) === 'light' && !['track', 'linear', 'under'].includes(defOf(it).mount))) for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     s += `<circle class="hdl-rot" data-rot="1" cx="${sx * (w / 2 + 9 * k)}" cy="${sy * (d / 2 + 9 * k)}" r="${11 * k}" style='cursor:${rotateCursor()}'><title>Dra för att vrida</title></circle>`;
   }
   if (canRound(it)) {
@@ -294,6 +299,30 @@ function roundRectPath(x, y, w, h, [a, b, c, d]) {
   const f = v => Math.round(v * 100) / 100;
   return `M${f(x + a)} ${f(y)}H${f(x + w - b)}${b ? `A${f(b)} ${f(b)} 0 0 1 ${f(x + w)} ${f(y + b)}` : ''}V${f(y + h - c)}${c ? `A${f(c)} ${f(c)} 0 0 1 ${f(x + w - c)} ${f(y + h)}` : ''}H${f(x + d)}${d ? `A${f(d)} ${f(d)} 0 0 1 ${f(x)} ${f(y + h - d)}` : ''}V${f(y + a)}${a ? `A${f(a)} ${f(a)} 0 0 1 ${f(x + a)} ${f(y)}` : ''}Z`;
 }
+// Lampor i planen: armaturen sedd underifrån och en svag fläck där ljuset når bänkhöjd (90 cm).
+// Riktbara lampor visar åt vilket håll de lutar.
+function lightSVG(it, def, w, d, x0, y0) {
+  const m = def.mount, dim = (it.dim ?? 100) / 100, tilt = Math.min(def.adj || 0, it.tilt ?? 0), aim = it.aim ?? 0;
+  let s = '';
+  const spots = m === 'track' ? lightSpots(it, def) : (def.spots || 1);
+  const pts = spots > 1 ? Array.from({length: spots}, (_, i) => [x0 + w * (i + 0.5) / spots, 0]) : [[0, 0]];
+  // ljusfläcken: radien där ljuset når 90 cm höjd, förskjuten åt lutningen
+  if (R.room && m !== 'wall' && m !== 'under' && dim > 0) {
+    const drop = Math.max(20, Z0(it) - 90), half = (def.beam || 36) / 2 * Math.PI / 180, rr = Math.min(160, drop * Math.tan(half));
+    const off = drop * Math.tan(tilt * Math.PI / 180), ax = Math.sin(aim * Math.PI / 180) * off, ay = Math.cos(aim * Math.PI / 180) * off;
+    for (const [px, py] of (m === 'linear' ? [] : pts)) s += `<circle class="lpool" cx="${px + ax}" cy="${py + ay}" r="${rr}" style="opacity:${(0.12 + 0.2 * dim).toFixed(2)}"/>`;
+    if (m === 'linear') s += `<rect class="lpool" x="${x0}" y="${-rr}" width="${w}" height="${2 * rr}" rx="${rr}" style="opacity:${(0.12 + 0.2 * dim).toFixed(2)}"/>`;
+  }
+  if (m === 'track' || m === 'linear' || m === 'under') s += `<rect class="lbar${m === 'under' ? ' under' : ''}" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="${Math.min(d / 2, 1.5)}"/>`;
+  const r = m === 'track' ? 3.2 : Math.max(2.5, Math.min(w, d) / 2);
+  if (m !== 'linear' && m !== 'under') for (const [px, py] of pts) {
+    if (def.square && m !== 'track') s += `<rect class="lfix" x="${px - (spots > 1 ? w / spots : w) / 2}" y="${-d / 2}" width="${spots > 1 ? w / spots - 1 : w}" height="${d}" rx="1"/>`;
+    else s += `<circle class="lfix${m === 'pendant' ? ' pend' : m === 'surface' ? ' surf' : ''}" cx="${px}" cy="${py}" r="${r}"/>`;
+    s += `<path class="lx" d="M${px - r * 0.6} ${py}H${px + r * 0.6}M${px} ${py - r * 0.6}V${py + r * 0.6}"/>`;
+    if (tilt > 0) { const L2 = r + 6, ex = px + Math.sin(aim * Math.PI / 180) * L2, ey = py + Math.cos(aim * Math.PI / 180) * L2; s += `<line class="laim" x1="${px}" y1="${py}" x2="${ex}" y2="${ey}"/><circle class="laim" cx="${ex}" cy="${ey}" r="1"/>`; }
+  }
+  return s;
+}
 function itemSVG(it) {
   const def = defOf(it), k = def.kind, w = W(it), d = D(it), x0 = -w / 2, y0 = -d / 2, rot = it.rot || 0;
   let s = '', label = def.label || '';
@@ -331,6 +360,26 @@ function itemSVG(it) {
     const zs = def.model === 'bosch' ? [[-24.1, -11.1, 10.5], [-24.1, 11.4, 9.5], [24.1, -11.1, 10.5], [24.1, 11.4, 9.5]] : [[-14, -12, 9], [-14, 12, 8], [14, -12, 8], [14, 12, 9]];
     for (const [cx, cy, r] of zs) s += `<circle class="zone" cx="${cx}" cy="${cy}" r="${r}"/>`;
     if (def.model === 'bosch') { s += `<rect class="vent" x="-7.5" y="${y0 + 5}" width="15" height="${d - 10}" rx="2"/>`; for (let i = 0; i < 5; i++) s += `<line class="zone" x1="${-5 + i * 2.5}" x2="${-5 + i * 2.5}" y1="${y0 + 8}" y2="${-y0 - 8}"/>`; }
+  } else if (k === 'sink' && def.model === 'ikea') {
+    // IKEA-hoar i sina egna mått: 1, 1½ eller 2 hoar, med eller utan avrinningsyta
+    const cls = def.mat === 'ceramic' ? 'c-sinkw' : def.mat?.startsWith('quartz') ? 'c-sinkq' : 'c-sink';
+    if (def.round) s += `<circle class="${cls}" r="${w / 2}"/><circle class="bowl" r="${w / 2 - 3}"/>`;
+    else {
+      s += `<rect class="${cls}" x="${x0}" y="${y0}" width="${w}" height="${d}" rx="3"/>`;
+      const bw = def.drain ? w * 0.55 : w - 6, bx = def.drain ? x0 + 3 : x0 + 3, bh = d - 8;
+      if (def.bowls === 2) { const b = (bw - 3) / 2; s += `<rect class="bowl" x="${bx}" y="${y0 + 5}" width="${b}" height="${bh}" rx="4"/><rect class="bowl" x="${bx + b + 3}" y="${y0 + 5}" width="${b}" height="${bh}" rx="4"/>`; }
+      else if (def.bowls === 1.5) { const b = (bw - 3) * 0.64; s += `<rect class="bowl" x="${bx}" y="${y0 + 5}" width="${b}" height="${bh}" rx="4"/><rect class="bowl" x="${bx + b + 3}" y="${y0 + 5 + bh * 0.3}" width="${bw - b - 3}" height="${bh * 0.7}" rx="4"/>`; }
+      else s += `<rect class="bowl" x="${bx}" y="${y0 + 5}" width="${bw}" height="${bh}" rx="4"/>`;
+      if (def.drain) for (let i = 0; i < 5; i++) { const xx = bx + bw + 5 + i * (w - bw - 12) / 4; s += `<line class="zone" x1="${xx}" x2="${xx}" y1="${y0 + 8}" y2="${-y0 - 8}"/>`; }
+    }
+    label = '';
+  } else if (k === 'tap') {
+    s += `<circle class="mixer" cx="0" cy="${y0 + 3}" r="2.6"/><line class="mixer" x1="0" x2="0" y1="${y0 + 3}" y2="${-y0 - 2}"/>`;
+    if (def.model === 'two') s += `<circle class="mixer" cx="-5" cy="${y0 + 3}" r="1.6"/><circle class="mixer" cx="5" cy="${y0 + 3}" r="1.6"/>`;
+    label = '';
+  } else if (k === 'light') {
+    s += lightSVG(it, def, w, d, x0, y0);
+    label = '';
   } else if (k === 'sink') {
     const ow = def.model === 'double' ? 77 : 54;
     s += `<rect class="c-sink" x="${-ow / 2}" y="${y0 + 10}" width="${ow}" height="44" rx="3"/>`;
@@ -351,16 +400,16 @@ function itemSVG(it) {
   else if (k === 'radiator') s += `<rect class="c-upper" x="${x0}" y="${y0}" width="${w}" height="5"/><rect class="c-rad" x="${x0}" y="${y0 + 5}" width="${w}" height="${d - 5}" rx="1.5"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 8.5}" y2="${y0 + 8.5}"/><line class="zone" x1="${x0 + 3}" x2="${-x0 - 3}" y1="${y0 + 11.5}" y2="${y0 + 11.5}"/>`;
   const fs = Math.min(8, Math.max(4.5, Math.min(w, d) / 4.5));
   const txt = label && !(k === 'wall' && !ui.showUpper) ? `<text class="il" font-size="${fs}" transform="rotate(${-rot})" text-anchor="middle" dominant-baseline="central">${esc(label)}</text>` : '';
-  const layer = ['wall','hood','shelfwall'].includes(k) ? 'up' : ['hob','sink'].includes(k) ? 'in' : 'fl';
+  const layer = k === 'light' ? 'lt' : ['wall','hood','shelfwall'].includes(k) ? 'up' : ['hob','sink','tap'].includes(k) ? 'in' : 'fl';
   const hidden = layer === 'up' && !ui.showUpper ? ' style="opacity:.25"' : '';
   const doorHit = k === 'door' && it.open !== false ? `<rect class="hit" x="${x0}" y="0" width="${w}" height="${w}"><title>Klicka för att stänga dörren</title></rect>` : k === 'door' ? '<title>Klicka för att öppna dörren</title>' : '';
   return {layer, html: `<g class="item${it.id === sel || multi.has(it.id) ? ' sel' : ''}" data-id="${it.id}" data-kind="${k}" transform="translate(${it.x} ${it.y}) rotate(${rot})"${hidden}>${s}${txt}<rect class="hit" x="${x0}" y="${y0}" width="${w}" height="${d}"/>${doorHit}</g>`};
 }
 function renderItems() {
-  const parts = {fl: '', in: '', up: ''};
+  const parts = {fl: '', in: '', up: '', lt: ''};
   const order = [...V.items].sort((a, b) => Z0(a) - Z0(b));
   for (const it of order) { const r = itemSVG(it); parts[r.layer] += r.html; }
-  $('g-items').innerHTML = parts.fl + parts.in + parts.up;
+  $('g-items').innerHTML = parts.fl + parts.in + parts.up + (ui.showLights === false ? '' : `<g class="lights">${parts.lt}</g>`);
 }
 function dimSVG(p, q, label, cls) {
   const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L * 3, ny = dx / L * 3;
@@ -416,7 +465,7 @@ function renderMarks() {
   if (ui.showTri && checks.tri) s += `<polygon class="tri" points="${checks.tri.P.map(p => p.join(',')).join(' ')}"/>` + checks.tri.P.map(p => `<circle class="trip" cx="${p[0]}" cy="${p[1]}" r="4"/>`).join('');
   // mått för markerat objekt
   const it = getItem(sel);
-  if (it && !['hob','sink'].includes(kindOf(it))) {
+  if (it && !['hob','sink','tap','light'].includes(kindOf(it))) {
     const obs = obstacleSegs(V.items, it, o => isFloorItem(o) && kindOf(o) !== 'door' && !(Z0(it) >= 100 && Z0(o) < 100 && kindOf(o) !== 'tall'));
     const {ux, uy} = axes(it);
     const rays = [[toWorld(it, 0, D(it) / 2), uy], [toWorld(it, W(it) / 2, 0), ux], [toWorld(it, -W(it) / 2, 0), [-ux[0], -ux[1]]]];
@@ -753,9 +802,12 @@ function drawSun() {
     const l0 = Math.min(lat(a), lat(b)) - 1, l1 = Math.max(lat(a), lat(b)) + 1, quads = [];
     for (let [p, q] of edges) {
       const sp = side(p), sq = side(q);
-      if (sp <= 0.3 && sq <= 0.3) continue;
+      // väggen som fönstret sitter i (och dess insida, som kan ligga någon centimeter fel) skuggar inte
+      // fönstrets egen stråle; bara det som står inne i rummet gör det
+      const T = 3;
+      if (sp <= T && sq <= T) continue;
       if (Math.max(lat(p), lat(q)) < l0 || Math.min(lat(p), lat(q)) > l1) continue;
-      if (sp < 0.3 || sq < 0.3) { const k = (0.3 - sp) / (sq - sp), c = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]; if (sp < 0.3) p = c; else q = c; }
+      if (sp < T || sq < T) { const k = (T - sp) / (sq - sp), c = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]; if (sp < T) p = c; else q = c; }
       quads.push([close(sweep(p, q))]);
     }
     if (!quads.length) return null;
@@ -774,9 +826,11 @@ function drawSun() {
     // öppningens insida: linjen in mot rummet
     const fx = iv[0] < 0 ? w.x : w.x + w.w, fy = iv[1] < 0 ? w.y : w.y + w.h;
     const a = vert ? [fx, w.y] : [w.x, fy], b = vert ? [fx, w.y + w.h] : [w.x + w.w, fy];
-    const t = Math.tan(S.alt), ds = Math.min(FAR, o.sill / t);
-    // ljusfläcken på golvet går från bröstningens skugga till överkantens, och tonas ut till noll längst bort
-    const dh = Math.min(FAR, o.head / t, ds + 420);
+    // Ljuskäglan börjar i fönsterplanet och går in i rummet så långt överkanten släpper in solen
+    // (på golvet), och tonas ut till noll längst bort. Den visar var solen går genom rummet: över
+    // bänken under fönstret lika väl som på golvet.
+    const t = Math.tan(S.alt), ds = 0;
+    const dh = Math.min(FAR, o.head / t, 600);
     if (dh - ds < 1) continue;
     const q = [[a[0] + L[0] * ds, a[1] + L[1] * ds], [b[0] + L[0] * ds, b[1] + L[1] * ds], [b[0] + L[0] * dh, b[1] + L[1] * dh], [a[0] + L[0] * dh, a[1] + L[1] * dh]];
     let lit = [[close(q)]];
@@ -888,7 +942,7 @@ function wirePlan() {
     }
     if (e.target.closest('[data-rot]') && getItem(sel)) {
       const it = getItem(sel), [px, py] = toPlan(e);
-      const kids = isRun(it) ? V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it).map(o => ({o, x: o.x, y: o.y, rot: o.rot || 0})) : [];
+      const kids = isRun(it) ? V.items.filter(o => ['hob','sink','tap'].includes(kindOf(o)) && hostOf(o, V.items) === it).map(o => ({o, x: o.x, y: o.y, rot: o.rot || 0})) : [];
       drag = {type: 'rotate', id: it.id, c: [it.x, it.y], a0: Math.atan2(py - it.y, px - it.x), r0: it.rot || 0, kids, before: snapshot(), moved: false};
       return;
     }
@@ -1061,7 +1115,7 @@ function startResize(it, side) {
   // den motsatta kanten ligger still
   const anchor = horiz ? toWorld(it, -sx * W(it) / 2, 0) : toWorld(it, 0, -sy * D(it) / 2);
   return {type: 'resize', id: it.id, side, horiz, axis, perp, anchor, half: (horiz ? D(it) : W(it)) / 2, before: snapshot(), moved: false,
-    kids: isRun(it) ? V.items.filter(o => ['hob','sink'].includes(kindOf(o)) && hostOf(o, V.items) === it) : []};
+    kids: isRun(it) ? V.items.filter(o => ['hob','sink','tap'].includes(kindOf(o)) && hostOf(o, V.items) === it) : []};
 }
 function doResize(dr, px, py, free) {
   const it = getItem(dr.id); if (!it) return;
@@ -1196,24 +1250,31 @@ function onKey(e) {
 }
 
 // ---------- Katalog ----------
+// Tillverkarens egen bild när den finns; annars (eller om bilden inte går att hämta) vår ritning uppifrån.
+const imgThumb = (src, fallback) => `<span class="pic"><img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('broken')">${fallback}</span>`;
 function thumb(def) {
+  if (def.img) return imgThumb(def.img, planThumb(def));
+  return planThumb(def);
+}
+function planThumb(def) {
   const it = {key: def.key, x: 0, y: 0, rot: 0, id: '_'};
   const w = def.w, d = def.d, m = Math.max(w, d) * 1.15;
   return `<svg viewBox="${-m / 2} ${-m / 2} ${m} ${m}" class="th">${itemSVG(it).html.replace(' class="item', ' class="itm')}</svg>`;
 }
 // Katalogen: filtrera på IKEA METOD, fritt mått eller luckor, och på typ; luckorna på tillverkare, material och stil.
 const catF = {brand: 'alla', type: '', maker: '', material: '', style: '', sort: ''};
-const TYPES = [['', 'Alla typer'], ['bänk', 'Bänkskåp och bänkar'], ['vägg', 'Väggskåp'], ['hög', 'Högskåp'], ['vitvaror', 'Vitvaror'], ['öar', 'Öar, bord och stolar'], ['apparat', 'Apparater på bänken'], ['växt', 'Växter'], ['rum', 'Rum']];
-const typeOf = c => /bänk/i.test(c.cat) ? 'bänk' : /vägg/i.test(c.cat) ? 'vägg' : /hög/i.test(c.cat) ? 'hög' : c.cat === 'Vitvaror' ? 'vitvaror' : /öar/i.test(c.cat) ? 'öar' : /apparat/i.test(c.cat) ? 'apparat' : /växt/i.test(c.cat) ? 'växt' : 'rum';
+const TYPES = [['', 'Alla typer'], ['bänk', 'Bänkskåp och bänkar'], ['vägg', 'Väggskåp'], ['hög', 'Högskåp'], ['vitvaror', 'Vitvaror'], ['disk', 'Diskhoar och blandare'], ['ljus', 'Belysning'], ['öar', 'Öar, bord och stolar'], ['apparat', 'Apparater på bänken'], ['växt', 'Växter'], ['rum', 'Rum']];
+const typeOf = c => c.kind === 'light' ? 'ljus' : ['sink', 'tap'].includes(c.kind) ? 'disk' : /vitvaror/i.test(c.cat) ? 'vitvaror' : /bänk/i.test(c.cat) ? 'bänk' : /vägg/i.test(c.cat) ? 'vägg' : /hög/i.test(c.cat) ? 'hög' : /öar/i.test(c.cat) ? 'öar' : /apparat/i.test(c.cat) ? 'apparat' : /växt/i.test(c.cat) ? 'växt' : 'rum';
 const priceHelpers = () => ({defOf, W, D, H, kindOf});
 const cardPrice = c => {
+  if (c.sek && !['base', 'wall', 'tall'].includes(c.kind)) return (c.approx ? 'ca ' : '') + kr(c.sek);
   if (!['base', 'wall', 'tall', 'island'].includes(c.kind) || ['winefree', 'freefridge'].includes(c.front)) return '';
   try { const it = {key: c.key, x: 0, y: 0, rot: 0}; const L = shoppingList({items: [it], style: {...V.style, prices: {}}}, priceHelpers()); return L.total ? 'ca ' + kr(L.total - L.lines.filter(l => l.sec === 'Bänkskiva').reduce((s, l) => s + (l.sum || 0), 0)) : ''; } catch { return ''; }
 };
 function renderCatalog(q = $('cat-q')?.value || '') {
   const chip = (k, v, n) => `<button class="z-tool${catF[k] === v ? ' on' : ''}" data-cf="${k}" data-v="${v}">${n}</button>`;
   const fronts = catF.brand === 'luckor';
-  $('cat-f').innerHTML = `<div class="seg">${chip('brand', 'alla', 'Alla')}${chip('brand', 'ikea', 'IKEA METOD')}${chip('brand', 'fri', 'Fritt mått')}${chip('brand', 'luckor', 'Luckor')}</div>`
+  $('cat-f').innerHTML = `<div class="seg">${chip('brand', 'alla', 'Alla')}${chip('brand', 'ikea', 'IKEA METOD')}${chip('brand', 'fri', 'Fritt mått')}${chip('brand', 'luckor', 'Luckor')}${chip('brand', 'ljus', 'Belysning')}</div>`
     + (fronts
       ? `<div class="row"><select data-cs="maker" aria-label="Tillverkare"><option value="">Alla tillverkare</option>${Object.entries(MAKERS).filter(([k]) => k !== 'fri').map(([k, m]) => `<option value="${k}"${catF.maker === k ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
          <select data-cs="material" aria-label="Material"><option value="">Alla material</option>${['lack', 'folie', 'tra', 'rostfritt'].map(k => `<option value="${k}"${catF.material === k ? ' selected' : ''}>${MATERIALS[k]}</option>`).join('')}</select></div>
@@ -1228,17 +1289,18 @@ function renderCatalog(q = $('cat-q')?.value || '') {
     const target = selIds().length ? `${selIds().length === 1 ? 'det markerade' : selIds().length + ' markerade'}` : 'hela köket';
     $('cat-list').innerHTML = `<p class="hint">Klicka på en lucka för att använda den på ${target}. Priset gäller en dörr 60 × 80 cm${list.some(f => f.approx) ? '; ca-priser är uppskattade' : ''}.</p>`
       + `<div class="fcards">${list.map(f => `<button class="fcard${(V.style.fp || 'fri') === f.id ? ' on' : ''}" data-fp="${f.id}" title="${esc(MAKERS[f.maker].name + ' ' + f.name)}">
-          <span class="fprev" style="${swatchCss(f.colors[0]?.[1] || '#eee')}">${frontPreviewSVG(f.style)}</span>
+          ${f.img ? imgThumb(f.img, `<span class="fprev" style="${swatchCss(f.colors[0]?.[1] || '#eee')}">${frontPreviewSVG(f.style)}</span>`) : `<span class="fprev" style="${swatchCss(f.colors[0]?.[1] || '#eee')}">${frontPreviewSVG(f.style)}</span>`}
           <span class="fname"><b>${esc(f.name)}</b><small>${esc(MAKERS[f.maker].name)} · ${esc(MATERIALS[f.material] || '')} · ${esc(STYLES[f.style] || '')}</small>
           <span class="fsw">${f.colors.slice(0, 8).map(c => `<i style="${swatchCss(c[1])}" title="${esc(c[0])}"></i>`).join('')}${f.colors.length > 8 ? `<em>+${f.colors.length - 8}</em>` : ''}${f.custom ? '<em>valfri kulör</em>' : ''}</span></span>
-          <span class="fprice">${f.approx ? 'ca ' : ''}${kr(f.p)}</span></button>`).join('')}</div>`
+          <span class="fprice">${f.approx ? 'ca ' : ''}${kr(f.p)}${f.glass ? '<small>vitrin</small>' : ''}</span></button>`).join('')}</div>`
       + `<p class="hint">Källor: ${Object.entries(MAKERS).filter(([k]) => k !== 'fri').map(([k, m]) => `<a href="${m.url}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join(' · ')}</p>`;
     return;
   }
   const groups = {};
   for (const c of CATALOG) {
     if (catF.brand === 'ikea' && c.brand !== 'IKEA') continue;
-    if (catF.brand === 'fri' && c.brand === 'IKEA') continue;
+    if (catF.brand === 'fri' && (c.brand === 'IKEA' || c.kind === 'light')) continue;
+    if (catF.brand === 'ljus' && c.kind !== 'light') continue;
     if (catF.type && typeOf(c) !== catF.type) continue;
     if (ql && !(c.name + ' ' + c.cat).toLowerCase().includes(ql)) continue;
     (groups[c.cat] ||= []).push(c);
@@ -1310,6 +1372,18 @@ function renderProps() {
     h += `<label>Kruka<select id="p-pot">${[['terrakotta', 'Terrakotta'], ['vit', 'Vit'], ['svart', 'Svart'], ['gron', 'Grön glaserad'], ['gra', 'Grå betong']].map(([v, n]) => `<option value="${v}"${(it.pot || def.pot_c) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
     h += `<label>Står på höjd (cm)<span class="row"><input type="number" id="p-z0" min="0" max="250" step="1" value="${Z0(it)}"></span></label><div class="tool-row"><button class="z-btn z-btn-sm" data-z0="0">Golvet</button><button class="z-btn z-btn-sm" data-z0="90">Bänken</button><button class="z-btn z-btn-sm" data-z0="sill">Fönsterbänken</button></div>`;
   }
+  if (def.kind === 'light') {
+    const dim = it.dim ?? 100;
+    h += `<p class="meta">${def.lm ? `${def.lm * (def.mount === 'track' ? lightSpots(it, def) / (def.spots || 1) : def.mount === 'linear' ? W(it) / 100 : 1) | 0} lm · ` : ''}${def.beam}° · ${def.cct} K${def.adj ? ` · riktbar ${def.adj}°` : ''}</p>`;
+    h += `<label>Ljusstyrka<span class="row"><input type="range" id="p-dim" min="0" max="100" step="5" value="${dim}"><output id="p-dim-o">${dim} %</output></span></label>`;
+    if (def.adj) {
+      h += `<label>Lutning<span class="row"><input type="range" id="p-tilt" min="0" max="${def.adj}" step="1" value="${Math.min(def.adj, it.tilt ?? 0)}"><output id="p-tilt-o">${Math.min(def.adj, it.tilt ?? 0)}°</output></span></label>`;
+      h += `<label>Riktning<span class="row"><input type="range" id="p-aim" min="0" max="355" step="5" value="${it.aim ?? 0}"><output id="p-aim-o">${it.aim ?? 0}°</output></span></label>`;
+    }
+    if (def.mount === 'pendant') h += `<label>Underkant över golvet (cm)<input type="number" id="p-z0" min="100" max="${R.room.height - H(it)}" step="1" value="${Z0(it)}"></label>`;
+    else if (def.snap === 'ceiling') h += `<p class="hint">Sitter i innertaket (${R.room.height} cm). Ljusstyrka och riktning går också att ändra direkt i 3D: håll pekaren över lampan.</p>`;
+    if (def.src) h += `<p class="hint"><a href="${esc(def.src)}" target="_blank" rel="noopener">Hos ${esc(def.brand || 'tillverkaren')}</a>${def.sek ? ` · ${def.approx ? 'ca ' : ''}${kr(def.perMeter ? def.perMeter * W(it) / 100 : def.perSpot ? def.sek - def.perSpot * def.spots + def.perSpot * lightSpots(it, def) : def.sek)}` : ''}</p>`;
+  } else if (def.sek && def.src) h += `<p class="hint"><a href="${esc(def.src)}" target="_blank" rel="noopener">Hos ${esc(def.brand || 'tillverkaren')}</a> · ${def.approx ? 'ca ' : ''}${kr(def.sek)}</p>`;
   if (def.kind === 'door') h += `<label class="check"><input type="checkbox" id="p-open"${it.open === false ? '' : ' checked'}> Öppen <small class="muted">(eller klicka på dörren)</small></label>`;
   h += `<label>Vridning (°)<input id="p-rot" type="number" step="1" min="0" max="359" value="${Math.round(it.rot || 0)}" title="Vrid i planen genom att dra strax utanför ett hörn. R vrider 90°."></label>`;
   h += `<p class="meta">${Math.round(W(it))} × ${Math.round(D(it))} cm · höjd ${Z0(it)}–${Z0(it) + H(it)} cm</p>`;
@@ -1318,6 +1392,11 @@ function renderProps() {
   const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
   on('p-wsel', 'change', e => setProp(it.id, {w: +e.target.value}));
   on('p-w', 'change', e => setProp(it.id, {w: Math.max(5, +e.target.value || W(it))}));
+  for (const [id, key, unit] of [['p-dim', 'dim', ' %'], ['p-tilt', 'tilt', '°'], ['p-aim', 'aim', '°']]) {
+    let before = null; // reglaget ändrar lampan direkt; ett steg att ångra när det släpps
+    on(id, 'input', e => { const o = $(id + '-o'); if (o) o.textContent = e.target.value + unit; before ||= snapshot(); it[key] = +e.target.value; renderItems(); window.K3D?.lightChanged?.(it.id); });
+    on(id, 'change', e => { it[key] = +e.target.value; if (before) commit(before); before = null; });
+  }
   on('p-d', 'change', e => setProp(it.id, {d: +e.target.value}));
   on('p-hinge', 'change', e => setProp(it.id, {hinge: e.target.value || undefined}));
   on('p-acolor', 'change', e => setProp(it.id, {acolor: e.target.value}));
@@ -1953,6 +2032,7 @@ export async function start(root, ctx) {
   wireScrub();
   $('t-mclear').addEventListener('click', () => { const before = snapshot(); V.measures = []; commit(before); });
   $('t-upper').addEventListener('change', e => { ui.showUpper = e.target.checked; renderItems(); });
+  $('t-lights')?.addEventListener('change', e => { ui.showLights = e.target.checked; renderItems(); });
   $('t-tri').addEventListener('change', e => { ui.showTri = e.target.checked; renderMarks(); });
   window.addEventListener('beforeunload', () => saveDraft());
   renderCatalog();

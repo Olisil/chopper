@@ -1,4 +1,5 @@
 // Catalogue of cabinets, appliances and furniture, and the style options.
+import { EXTRA_ITEMS, IKEA_HANDLES, IKEA_WORKTOPS } from './assortment.js';
 // ---------- Material och stil ----------
 export const STYLE_OPTIONS = {
   front: [
@@ -12,6 +13,8 @@ export const STYLE_OPTIONS = {
   splash: [['kakel','Vitt kakel','tile:#F4F3EF:#CFCCC4:10'],['gront','Grönt kakel','tile:#6F8C77:#C9CFC6:10'],['bank','Samma som bänken','worktop'],['ingen','Ingen (vägg)','wall']],
   wall: [['vit','Vit','#F1EFEA'],['varm','Varmvit','#EDE6DA'],['gron','Ljusgrön','#D7DED2'],['gra','Ljusgrå','#D9D8D4']],
 };
+STYLE_OPTIONS.handle.push(...IKEA_HANDLES.map(([k, n]) => [k, n]));
+STYLE_OPTIONS.worktop.push(...IKEA_WORKTOPS.map(([k, n, spec]) => [k, n, spec]));
 export const DEFAULT_STYLE = {front:'vit', frontstyle:'slat', finish:'matt', frontColor:'#D9CFA6', handle:'stal', worktop:'kvarts', floor:'ek', splash:'kakel', wall:'vit'};
 
 // ---------- Katalog ----------
@@ -107,5 +110,6 @@ export const CATALOG = [
   {cat:'Rum', key:'shelf_pantry', name:'Skafferihylla', kind:'shelf', widths:[60,80,100], custom:true, w:90, d:30, depths:[25,30,35,40], z0:0, h:220, snap:'wall', need:60},
   {cat:'Rum', key:'radiator', name:'Element', kind:'radiator', widths:[40,60,80,100,120,160], custom:true, w:100, d:15, z0:10, h:60, snap:'wall'},
 ];
+CATALOG.push(...EXTRA_ITEMS);
 export const CAT = Object.fromEntries(CATALOG.map(c => [c.key, c]));
 

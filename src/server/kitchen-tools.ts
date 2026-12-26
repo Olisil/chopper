@@ -116,8 +116,8 @@ function describeItem(it: Item, idx: number, ws: Wall[], items: Item[]) {
   const o: Record<string, unknown> = { item: idx, key: it.key, name: def.name, kind: k, x: r1(it.x), y: r1(it.y), rot: it.rot || 0, w: r1(core.W(it)), d: r1(core.D(it)), h: r1(core.H(it)), z0: r1(core.Z0(it)) };
   const p = placeOf(it, ws);
   if (p) Object.assign(o, p);
-  if (k === "hob" || k === "sink") { const h = core.hostOf(it, items); if (h) o.on = items.indexOf(h); }
-  for (const f of ["fp", "color", "fin", "fstyle", "hs", "wt", "sides", "hinge", "r", "front"]) if (it[f] !== undefined) o[f] = it[f];
+  if (k === "hob" || k === "sink" || k === "tap") { const h = core.hostOf(it, items); if (h) o.on = items.indexOf(h); }
+  for (const f of ["fp", "color", "fin", "fstyle", "hs", "wt", "sides", "hinge", "r", "front", "dim", "tilt", "aim"]) if (it[f] !== undefined) o[f] = it[f];
   return o;
 }
 
@@ -203,7 +203,7 @@ function summary(c: Ctx, r: Row, d: Doc, v: Variant, full = false) {
 }
 
 // ---------- Placing ----------
-const EDITABLE = ["w", "d", "h", "z0", "rot", "x", "y", "fp", "color", "fin", "fstyle", "hs", "wt", "sides", "hinge", "r", "front"];
+const EDITABLE = ["w", "d", "h", "z0", "rot", "x", "y", "fp", "color", "fin", "fstyle", "hs", "wt", "sides", "hinge", "r", "front", "dim", "tilt", "aim"];
 function applyFields(it: Item, a: Record<string, any>, ws: Wall[], items: Item[], warnings: string[]) {
   const def = CAT[it.key];
   for (const f of EDITABLE) if (a[f] !== undefined && !["x", "y", "rot", "h"].includes(f)) it[f] = a[f] === null ? undefined : a[f];
@@ -251,14 +251,15 @@ const ITEM_FIELDS = {
   from_left: num("With wall: cm from the wall's left end (seen from the room) to the item's left side. With on: cm from the host's left end."),
   from_right: num("With wall, instead of from_left: cm from the wall's right end to the item's right side."),
   distance_from_wall: num("With wall: cm between the wall and the item's back (for islands and tables)."),
-  on: { type: "integer", description: "For a hob or sink: the item number of the base cabinet or island it sits in." },
+  on: { type: "integer", description: "For a hob, sink or tap: the item number of the base cabinet or island it sits in." },
   x: num("Plan x of the item's centre, cm."), y: num("Plan y of the item's centre, cm (grows southwards)."), rot: num("Rotation in degrees; 0 = front faces south, 90 = west, 180 = north, 270 = east."),
   fp: { type: ["string", "null"], description: "Front from get_catalog fronts (e.g. ikea-bodbyn, pl-frame55, bs-flatoak); null = as the kitchen." },
   color: { type: ["string", "null"], description: "Front colour: a #hex, wood:oak, wood:walnut, … or one of the front's colours; null = as the kitchen." },
   fin: str("Finish: matt, halvmatt or blank."), fstyle: str("Front style when fp is 'fri': slat, shaker, shakersmal, spegel, spar."),
-  hs: str("Handle: stal, svart, knopp_stal, massing, knopp_svart, greppl, inget."), wt: str("Worktop: kvarts, marmor, betong, ek, granit, stal."),
+  hs: str("Handle: stal, svart, knopp_stal, massing, knopp_svart, greppl, inget, or an IKEA handle key from get_catalog style options (ik_…)."), wt: str("Worktop: kvarts, marmor, betong, ek, granit, stal, or an IKEA worktop key (ik_…)."),
   sides: str("Island ends and back: wood:oak, wood:walnut, #hex …; empty = as the fronts."), hinge: str("Door hinges: l or r."),
   r: { description: "Corner radius in cm for tables and islands: one number, or four [back-left, back-right, front-right, front-left]." },
+  dim: num("Lights: brightness 0–100 %."), tilt: num("Adjustable lights: tilt in degrees, up to the fitting's adj."), aim: num("Adjustable lights: direction of the tilt, 0–359° in the item's own plan (0 = towards its front)."),
 };
 
 export const TOOLS: Tool[] = [

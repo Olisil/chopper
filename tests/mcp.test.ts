@@ -94,4 +94,24 @@ describe("Chopper MCP", () => {
     expect((await call(KEY, "get_kitchen", { kitchen_id: id })).out.room.surroundings.walls).toBe(1);
     expect((await call(KEY, "update_room", { kitchen_id: id, surroundings: null })).out.room.surroundings).toBeUndefined();
   });
+  it("puts lights in the ceiling, prices them, and lets brightness and direction be set", async () => {
+    const id = (await call(KEY, "create_kitchen", { name: "Med lampor", width: 400, depth: 300, height: 260 })).out.kitchen_id;
+    const a = await call(KEY, "add_items", { kitchen_id: id, items: [
+      { key: "sm_smart_kup82", x: 100, y: 100 }, { key: "hal_globe_pendant", x: 200, y: 150, z0: 160 },
+      { key: "hal_optic_track", x: 200, y: 60, w: 260 }, { key: "ik_mittled_list60", wall: "A", from_left: 100 } ] });
+    expect(a.err).toBeNull();
+    const L = a.out.variant.items.filter((i: any) => i.kind === "light");
+    expect(L.find((i: any) => i.key === "sm_smart_kup82").z0).toBe(258);      // i taket: 260 − 2
+    expect(L.find((i: any) => i.key === "hal_optic_track").z0).toBe(251);     // skenan också
+    expect(L.find((i: any) => i.key === "hal_globe_pendant").z0).toBe(160);   // pendeln där den hänger
+    expect(a.out.checks.filter((c: any) => c.title === "Krock")).toHaveLength(0);
+    const kup = L.find((i: any) => i.key === "sm_smart_kup82").item;
+    const u = await call(KEY, "update_items", { kitchen_id: id, changes: [{ item: kup, dim: 40, tilt: 20, aim: 90 }] });
+    expect(u.out.variant.items[kup]).toMatchObject({ dim: 40, tilt: 20, aim: 90 });
+    const shop = (await call(KEY, "get_shopping_list", { kitchen_id: id })).out;
+    const txt = JSON.stringify(shop);
+    expect(txt).toContain("Belysning");
+    expect(txt).toContain("Smart Kup 82");
+    expect(txt).toContain("4 spotar"); // 260 cm skena: en spot per ~65 cm
+  });
 });

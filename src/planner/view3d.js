@@ -4,7 +4,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib as RectLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { STYLE_OPTIONS } from './catalog.js';
-import { resolveFront, handleOf, worktopOf } from './fronts.js';
+import { resolveFront, handleOf, worktopOf, lightSpots } from './fronts.js';
+import { HANDLE_LOOK } from './assortment.js';
 import polygonClipping from 'polygon-clipping';
 import { R, pointInPoly } from './room.js';
 import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
@@ -161,6 +162,12 @@ export async function import3D() {
     brass: () => mat('brass', () => std('#C9A15A', 0.3, 1)),
     blackmetal: () => mat('bmetal', () => std('#1B1B1C', 0.4, 0.6)),
     white: () => mat('white', () => std('#F6F6F3', 0.5)),
+    chrome: () => mat('chrome', () => std('#E6E8EA', 0.08, 1)),
+    oak: () => mat('oakh', () => std('#B8915F', 0.55)),
+    leather: () => mat('leather', () => std('#8A5A33', 0.7)),
+    ceramic: () => mat('ceramic', () => std('#FAFAF7', 0.12)),
+    quartz: () => mat('quartz', () => std('#2A2A29', 0.35)),
+    quartzgrey: () => mat('quartzg', () => std('#5A5957', 0.35)),
     glass: () => mat('glass', () => new THREE.MeshPhysicalMaterial({color: '#ffffff', roughness: 0.02, metalness: 0, transmission: 1, thickness: 0.006, ior: 1.5, transparent: true, opacity: 0.25})),
     fabric: () => mat('fabric', () => std('#7A7F76', 0.95)),
     seat: () => mat('seat', () => std('#B9A88E', 0.8)),
@@ -232,21 +239,121 @@ export async function import3D() {
 
   // ----- fronter och handtag -----
   let knobGeo = null;
+  const finMat = f => ({steel: M_.steel, black: M_.blackmetal, brass: M_.brass, chrome: M_.chrome, oak: M_.oak, white: M_.white, leather: M_.leather}[f] || M_.steel)();
   function handle(g, x, y, z, vertical, len = 0.16) {
-    const hs = handleOf(curItem, V.style);
-    if (hs === 'inget') return;
+    const hs = handleOf(curItem, V.style), look = HANDLE_LOOK[hs] || {shape: 'bar', fin: 'steel'};
+    if (look.shape === 'none') return;
     // grepplisten håller sig inom fronten: lika lång som handtaget hade varit
-    if (hs === 'greppl') { box(g, vertical ? 0.012 : Math.max(0.1, Math.min(len * 2, 0.6)), vertical ? Math.min(0.25, len) : 0.012, 0.004, M_.blackmetal(), x, y, z + 0.002); return; }
-    if (hs === 'massing' || hs === 'knopp_stal' || hs === 'knopp_svart') { // rund knopp på en kort hals
-      const km = hs === 'massing' ? M_.brass() : hs === 'knopp_svart' ? M_.blackmetal() : M_.steel();
+    if (look.shape === 'edge') { box(g, vertical ? 0.012 : Math.max(0.1, Math.min(len * 2, 0.6)), vertical ? Math.min(0.25, len) : 0.012, 0.004, M_.blackmetal(), x, y, z + 0.002); return; }
+    const km = finMat(look.fin);
+    if (look.shape === 'knob') { // rund knopp på en kort hals
+      const r = Math.max(0.009, Math.min(0.02, (look.len || 2.9) / 200));
       cyl(g, 0.0055, 0.02, km, x, y, z + 0.01, Math.PI / 2, 0, 12);
-      const b = new THREE.Mesh(knobGeo ||= new THREE.SphereGeometry(0.0145, 20, 14), km); b.scale.z = 0.85; b.position.set(x, y, z + 0.031); b.castShadow = true; g.add(b);
+      const b = new THREE.Mesh(knobGeo ||= new THREE.SphereGeometry(0.0145, 20, 14), km); b.scale.set(r / 0.0145, r / 0.0145, 0.85 * r / 0.0145); b.position.set(x, y, z + 0.016 + r); b.castShadow = true; g.add(b);
       return;
     }
-    const m = hs === 'svart' ? M_.blackmetal() : M_.steel();
-    const L = vertical ? Math.min(len, 0.3) : Math.min(len, 0.4);
-    cyl(g, 0.006, L, m, x, y, z + 0.032, vertical ? 0 : 0, vertical ? 0 : Math.PI / 2, 12);
+    if (look.shape === 'cup') { const w = (look.len || 9) / 100; box(g, vertical ? 0.02 : w, vertical ? w : 0.02, 0.018, km, x, y, z + 0.009); return; }
+    if (look.shape === 'leather') { box(g, vertical ? 0.004 : 0.022, vertical ? 0.065 : 0.004, 0.03, km, x, y, z + 0.015); return; }
+    const m = km;
+    const L = look.len ? Math.min(look.len / 100, vertical ? 0.36 : 0.4) : vertical ? Math.min(len, 0.3) : Math.min(len, 0.4);
+    cyl(g, look.fin === 'oak' ? 0.009 : 0.006, L, m, x, y, z + 0.032, vertical ? 0 : 0, vertical ? 0 : Math.PI / 2, 12);
     for (const s of [-1, 1]) cyl(g, 0.004, 0.032, m, vertical ? x : x + s * L * 0.42, vertical ? y + s * L * 0.42 : y, z + 0.016, Math.PI / 2, 0, 8);
+  }
+
+  // ----- diskhoar, blandare och lampor ur det större sortimentet -----
+  function ikeaSink(g, def, w, d) {
+    const y = 0.9 + 0.002, m = M_[def.mat] ? M_[def.mat]() : M_.steel(), bowlM = def.mat === 'steel' ? mat('bowl', () => std('#7F8285', 0.45, 1)) : m;
+    if (def.round) { cyl(g, w / 2, 0.004, m, 0, y, 0, 0, 0, 40); cyl(g, w / 2 - 0.03, 0.003, bowlM, 0, y + 0.002, 0, 0, 0, 40); return; }
+    box(g, w, 0.004, d, m, 0, y, 0);
+    const bw = def.drain ? w * 0.55 : w - 0.06, bx = -w / 2 + 0.03 + bw / 2, bd = d - 0.08;
+    const bowls = def.bowls === 2 ? [[bx - bw / 4 - 0.0075, bw / 2 - 0.015, bd], [bx + bw / 4 + 0.0075, bw / 2 - 0.015, bd]]
+      : def.bowls === 1.5 ? [[bx - bw * 0.18, bw * 0.62, bd], [bx + bw * 0.33, bw * 0.32, bd * 0.7]] : [[bx, bw, bd]];
+    for (const [x, ww, dd] of bowls) box(g, ww, 0.003, dd, bowlM, x, y + 0.002, 0);
+    if (def.front) box(g, w, 0.2, 0.02, m, 0, y - 0.1, d / 2 - 0.01); // synlig front
+  }
+  function tapModel(g, def, d) {
+    const m = finMat(def.fin === 'chrome' ? 'chrome' : def.fin), z = -d / 2 + 0.03, top = def.model === 'pull' ? 0.36 : 0.28;
+    cyl(g, 0.024, 0.05, m, 0, 0.925, z, 0, 0, 20);
+    if (def.model === 'tap') { cyl(g, 0.012, 0.12, m, 0, 0.98, z + 0.06, Math.PI / 2, 0, 16); return; }
+    cyl(g, 0.013, top, m, 0, 0.9 + top / 2, z, 0, 0, 16);
+    const reach = Math.min(0.24, d - 0.05);
+    cyl(g, 0.012, reach, m, 0, 0.9 + top, z + reach / 2, Math.PI / 2, 0, 16);
+    cyl(g, 0.013, 0.06, m, 0, 0.9 + top - 0.03, z + reach, 0, 0, 16);
+    if (def.model === 'lever') box(g, 0.012, 0.012, 0.07, m, 0.03, 0.97, z, 0, 0);
+    if (def.model === 'two') for (const sx of [-1, 1]) cyl(g, 0.014, 0.04, m, sx * 0.05, 0.94, z, 0, 0, 12);
+  }
+  // Lamporna lyser på riktigt: spotar som SpotLight med armaturens spridning, pendlar som punktljus,
+  // ljuslister som ytljus. Ljusstyrkan följer lumen och dimmern; lutning och riktning följer lampans inställning.
+  const LUX = 0.0025;          // lumen → scenens ljusenheter (solen är 4,2)
+  const MAX_SOURCES = 28;      // fler ljuskällor än så ritas bara som armaturer
+  let sources = 0, shadowed = 0;
+  const kelvin = k => k <= 2700 ? '#ffd2a0' : k <= 3000 ? '#ffdcb2' : '#fff0dc';
+  function lightFixture(g, it, def, w, d, h) {
+    const m = def.mount, ceil = R.room.height * M, dim = Math.max(0, Math.min(100, it.dim ?? 100)) / 100;
+    const body = mat('lf' + def.color, () => std(def.color, 0.45, /#1|#2/.test(def.color) ? 0.3 : 0.6));
+    const glow = mat('lg' + Math.round(dim * 20), () => new THREE.MeshBasicMaterial({color: new THREE.Color(kelvin(2700)).multiplyScalar(0.25 + 0.75 * dim)}));
+    const tilt = rad(Math.min(def.adj || 0, it.tilt ?? 0)), aim = rad(it.aim ?? 0);
+    const dir = new THREE.Vector3(Math.sin(aim) * Math.sin(tilt), -Math.cos(tilt), Math.cos(aim) * Math.sin(tilt));
+    const lm = (def.lm || 400) * dim, half = rad((def.beam || 36) / 2);
+    const tag = o => { o.userData.lightId = it.id; o.castShadow = false; return o; };
+    const spot = (x, y, z, lumens, dv = dir) => {
+      if (lumens <= 0 || sources >= MAX_SOURCES) return;
+      sources++;
+      const cd = lumens / (2 * Math.PI * (1 - Math.cos(half))) * LUX;
+      const L = new THREE.SpotLight(kelvin(def.cct), cd, 0, Math.min(1.45, half * 1.25), 0.45, 2);
+      L.position.set(x, y, z); L.target.position.set(x + dv.x, y + dv.y, z + dv.z);
+      if (shadowed < 6) { shadowed++; L.castShadow = true; L.shadow.mapSize.set(512, 512); L.shadow.bias = -0.0006; L.shadow.camera.near = 0.05; }
+      g.add(L, L.target);
+    };
+    const n = m === 'track' ? lightSpots(it, def) : (def.spots || 1);
+    const xs = n > 1 ? Array.from({length: n}, (_, i) => -w / 2 + w * (i + 0.5) / n) : [0];
+    if (m === 'recessed') {
+      for (const x of xs) {
+        const r = Math.min(w / n, d) / 2;
+        if (def.square) { tag(box(g, Math.min(w / n, d), 0.004, Math.min(w / n, d), body, x, ceil - 0.002, 0)); tag(box(g, r * 1.1, 0.002, r * 1.1, glow, x, ceil - 0.006, 0)); }
+        else { tag(cyl(g, r, 0.004, body, x, ceil - 0.002, 0, 0, 0, 28)); tag(cyl(g, r * 0.55, 0.002, glow, x, ceil - 0.006, 0, 0, 0, 20)); }
+        spot(x, ceil - 0.01, 0, lm / n);
+      }
+    } else if (m === 'surface') {
+      const r = w / 2, top = ceil;
+      tag(cyl(g, r, h, body, 0, top - h / 2, 0, 0, 0, 28));
+      const head = new THREE.Group(); head.position.set(0, top - h, 0);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir);
+      tag(cyl(head, r * 0.7, 0.003, glow, 0, -0.002, 0, 0, 0, 20)); g.add(head);
+      spot(0, top - h - 0.005, 0, lm);
+    } else if (m === 'pendant') {
+      const y0 = Z0(it) * M, r = w / 2;
+      tag(cyl(g, 0.0025, Math.max(0.01, ceil - y0 - h), mat('cord', () => std('#1a1a1a', 0.6)), 0, (ceil + y0 + h) / 2, 0, 0, 0, 6));
+      tag(cyl(g, 0.04, 0.01, body, 0, ceil - 0.005, 0, 0, 0, 16));
+      tag(cyl(g, r, h, body, 0, y0 + h / 2, 0, 0, 0, 28));
+      tag(cyl(g, r * 0.8, 0.003, glow, 0, y0 - 0.001, 0, 0, 0, 24));
+      spot(0, y0 - 0.005, 0, lm * 0.8);
+      if (sources < MAX_SOURCES && lm > 0) { sources++; const P = new THREE.PointLight(kelvin(def.cct), lm * 0.2 / (4 * Math.PI) * LUX, 0, 2); P.position.set(0, y0 + h * 0.3, 0); g.add(P); }
+    } else if (m === 'track') {
+      tag(box(g, w, 0.03, Math.max(0.03, d), body, 0, ceil - 0.015, 0));
+      for (const x of xs) {
+        const head = new THREE.Group(); head.position.set(x, ceil - 0.05, 0);
+        head.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir);
+        tag(cyl(head, 0.025, 0.09, body, 0, -0.045, 0, 0, 0, 18)); tag(cyl(head, 0.019, 0.003, glow, 0, -0.092, 0, 0, 0, 16));
+        g.add(head); tag(cyl(g, 0.008, 0.03, body, x, ceil - 0.03, 0, 0, 0, 8));
+        spot(x, ceil - 0.15, 0, lm);
+      }
+    } else if (m === 'linear' || m === 'under') {
+      const y = m === 'linear' ? ceil - 0.003 : Z0(it) * M, dd = Math.max(0.02, d);
+      tag(box(g, w, 0.006, dd, body, 0, y + 0.003, m === 'under' ? 0 : 0));
+      tag(box(g, w - 0.01, 0.002, dd * 0.6, glow, 0, y - 0.001, 0));
+      const lum = m === 'linear' ? lm * w : lm;
+      if (lum > 0 && sources < MAX_SOURCES) {
+        sources++;
+        const A = new THREE.RectAreaLight(kelvin(def.cct), lum / (Math.PI * w * dd * 0.6) * LUX, w, dd * 0.6);
+        A.position.set(0, y - 0.004, 0); A.rotation.set(-Math.PI / 2, 0, 0); g.add(A);
+      }
+    } else if (m === 'wall') {
+      const y0 = Z0(it) * M, zc = -d / 2 + d / 2;
+      tag(box(g, w, h, d, body, 0, y0 + h / 2, zc));
+      tag(box(g, w * 0.7, 0.003, d * 0.7, glow, 0, y0 - 0.001, zc)); tag(box(g, w * 0.7, 0.003, d * 0.7, glow, 0, y0 + h + 0.001, zc));
+      spot(0, y0 - 0.005, zc, lm / 2, new THREE.Vector3(0, -1, 0)); spot(0, y0 + h + 0.005, zc, lm / 2, new THREE.Vector3(0, 1, 0));
+    }
   }
   // ----- luckor och lådor som går att öppna -----
   // Varje lucka sitter i en egen grupp med gångjärnet i origo; öppet/stängt sparas per objekt och
@@ -551,9 +658,11 @@ export async function import3D() {
       }
     } else if (k === 'wall') {
       const y0 = Z0(it) * M;
-      if (def.front === 'glass') box(g, w - 0.002, h, d - 0.02, M_.carcass(), 0, y0 + h / 2, -0.01);
+      // ett väggskåp med dörrar blir vitrinskåp när luckan som valts är en vitrinlucka
+      const glassy = def.front === 'glass' || (def.front === 'door' && resolveFront(it, V.style).prod.glass);
+      if (glassy) box(g, w - 0.002, h, d - 0.02, M_.carcass(), 0, y0 + h / 2, -0.01);
       else carcass(g, w - 0.002, h, d - 0.02, y0 + h / 2, -0.01, 1);
-      if (def.front === 'glass') {
+      if (glassy) {
         const parts = w <= 0.61 ? [[0, w, hingeOf(it, 'l')]] : [[-w / 4, w / 2, hingeOf(it, 'l')], [w / 4, w / 2, hingeOf(it, 'r')]];
         for (const [x, ww, hg] of parts) {
           const fm = frontMat(it), h0 = hg === 'l' ? x - ww / 2 : x + ww / 2, q = frontPivot(g, 'door', hg, [h0, 0, zf]), X = x - h0;
@@ -589,6 +698,12 @@ export async function import3D() {
       const zs = def.model === 'bosch' ? [[-0.241, -0.111, 0.105], [-0.241, 0.114, 0.095], [0.241, -0.111, 0.105], [0.241, 0.114, 0.095]] : [[-0.14, -0.12, 0.09], [-0.14, 0.12, 0.08], [0.14, -0.12, 0.08], [0.14, 0.12, 0.09]];
       for (const [x, z, r] of zs) { const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.003, r, 48), mat('ring', () => std('#5c5c5c', 0.4))); ring.rotation.x = -Math.PI / 2; ring.position.set(x, y + 0.0031, z); g.add(ring); }
       if (def.model === 'bosch') { box(g, 0.15, 0.002, d - 0.1, M_.darksteel(), 0, y + 0.003, 0); for (let i = 0; i < 6; i++) box(g, 0.006, 0.003, d - 0.14, M_.black(), -0.0625 + i * 0.025, y + 0.004, 0); }
+    } else if (k === 'sink' && def.model === 'ikea') {
+      ikeaSink(g, def, w, d);
+    } else if (k === 'tap') {
+      tapModel(g, def, d);
+    } else if (k === 'light') {
+      lightFixture(g, it, def, w, d, h);
     } else if (k === 'sink') {
       const y = 0.9 + 0.002, ow = def.model === 'double' ? 0.77 : 0.54, zc = -d / 2 + 0.1 + 0.22;
       box(g, ow, 0.004, 0.44, M_.steel(), 0, y, zc);
@@ -798,7 +913,7 @@ export async function import3D() {
     return rayDist(p, [-uy[0], -uy[1]], R.segs) < 2.5;
   }
   function buildItems() {
-    itemsG.clear(); fronts.length = 0;
+    itemsG.clear(); fronts.length = 0; sources = 0; shadowed = 0;
     for (const it of V.items) itemsG.add(buildItem(it));
     // stänkskydd bakom bänkar mot vägg
     const sp = optVal('splash', V.style.splash);
@@ -841,18 +956,22 @@ export async function import3D() {
     // köket lika ljust ut inne som ute och taket verkar inte skugga.
     hemi = new THREE.HemisphereLight(L.sky[0], L.sky[1], L.env * 0.42); lightG.add(hemi);
     sun = new THREE.DirectionalLight('#fff3df', L.sun);
-    const [kx, ky, kw, kh] = kitchenBox(), CX = (kx + kw / 2) * M, CZ = (ky + kh / 2) * M, ext = Math.max(kw, kh) * M / 2 + 2;
+    // skuggkameran täcker hela ritningen (hela våningen när den finns), annars slutar väggarna skugga
+    // utanför köket och solen lyser igenom dem
+    const [kx, ky, kw, kh] = R.room.bounds || kitchenBox(), CX = (kx + kw / 2) * M, CZ = (ky + kh / 2) * M, ext = Math.max(kw, kh) * M / 2 + 1.5;
     sun.position.set(CX - 3, 6, CZ + 8); sun.target.position.set(CX, 0, CZ); sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, {left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 30}); sun.shadow.bias = -0.0005;
+    const ms = ext > 7 ? 4096 : 2048;
+    sun.shadow.mapSize.set(ms, ms); Object.assign(sun.shadow.camera, {left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 40}); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
     // Med "Sol och skugga" på står solen där den står vid vald månad och klocktid.
     const S = sunState();
     if (S.on && lightMode === 'dag') {
-      const dist = 14, c = Math.cos(S.alt);
+      const dist = Math.max(14, ext * 2), c = Math.cos(S.alt);
       sun.position.set(CX + S.toSun[0] * dist * c, Math.max(0.2, dist * Math.sin(S.alt)), CZ + S.toSun[1] * dist * c);
       if (S.alt <= 0) sun.intensity = 0;
     }
     lightG.add(sun, sun.target); sun.visible = L.sun > 0 && sun.intensity > 0;
-    for (const [x, z] of lampSpots()) {
+    // de egna lamporna lyser när köket har några; annars några takljus i ett rutnät i kvällsljuset
+    for (const [x, z] of V.items.some(i => kindOf(i) === 'light') ? [] : lampSpots()) {
       const l = new THREE.RectAreaLight('#ffe2bd', L.lamps, 0.35, 0.35); l.position.set(x, R.room.height * M - 0.02, z); l.lookAt(x, 0, z); l.visible = L.lamps > 0; lightG.add(l); lamps.push(l);
     }
     if (!sky) { sky = null; }
@@ -1059,8 +1178,10 @@ export async function import3D() {
       selG.add(m);
     }
   }
+  function recountSources() { sources = 0; shadowed = 0; itemsG.traverse(o => { if (o.isLight) { sources++; if (o.castShadow) shadowed++; } }); }
   function rebuildItem(id) {
     const old = itemGroup(id); if (old) itemsG.remove(old);
+    recountSources();
     for (let i = fronts.length - 1; i >= 0; i--) if (fronts[i].userData.front.key.startsWith(id + ':')) fronts.splice(i, 1);
     const it = V.items.find(i => i.id === id); if (it) itemsG.add(buildItem(it));
   }
@@ -1101,8 +1222,63 @@ export async function import3D() {
     const a = h.position.clone().project(camera), b = h.position.clone().add(ax.clone().multiplyScalar(0.3)).project(camera);
     renderer.domElement.style.cursor = arrowCursor(Math.atan2(-(b.y - a.y), b.x - a.x) * 180 / Math.PI);
   }
+  // ----- lampor: ljusstyrka och riktning direkt i 3D -----
+  // Håll pekaren över en lampa: en liten panel visar dimmer, lutning och riktning. Lampan ändras medan
+  // man drar, och blir ett steg att ångra när man släpper.
+  const hud = document.createElement('div'); hud.className = 'lhud'; hud.hidden = true;
+  renderer.domElement.parentNode.appendChild(hud);
+  let hudId = null, hudHide = 0, hudEdit = null;
+  function lightHud(id, cx, cy) {
+    clearTimeout(hudHide);
+    const it = edit3D.item(id); if (!it) return;
+    const def = defOf(it), host = renderer.domElement.parentNode.getBoundingClientRect();
+    if (hudId !== id) {
+      hudId = id;
+      const dim = it.dim ?? 100, tilt = Math.min(def.adj || 0, it.tilt ?? 0), aim = it.aim ?? 0;
+      hud.innerHTML = `<div class="lh-head"><b>${def.name}</b><button type="button" class="lh-pow${dim > 0 ? ' on' : ''}" data-pow aria-label="Tänd eller släck">${dim > 0 ? 'På' : 'Av'}</button></div>
+        <label>Ljusstyrka<input type="range" data-k="dim" min="0" max="100" step="5" value="${dim}"><output>${dim} %</output></label>
+        ${def.adj ? `<label>Lutning<input type="range" data-k="tilt" min="0" max="${def.adj}" step="1" value="${tilt}"><output>${tilt}°</output></label>
+        <label>Riktning<input type="range" data-k="aim" min="0" max="355" step="5" value="${aim}"><output>${aim}°</output></label>` : '<small>Fast armatur: bara ljusstyrkan går att ändra.</small>'}`;
+    }
+    hud.hidden = false;
+    const x = Math.min(host.width - 230, Math.max(8, cx - host.left + 16)), y = Math.min(host.height - 150, Math.max(8, cy - host.top + 16));
+    hud.style.left = x + 'px'; hud.style.top = y + 'px';
+  }
+  function hideHud(now) {
+    clearTimeout(hudHide);
+    const go = () => { if (hudEdit) return; hud.hidden = true; hudId = null; };
+    if (now) go(); else hudHide = setTimeout(go, 600);
+  }
+  hud.addEventListener('pointerenter', () => clearTimeout(hudHide));
+  hud.addEventListener('pointerleave', () => hideHud());
+  const hudSet = (k, v) => {
+    if (!hudId) return;
+    hudEdit ||= edit3D.lightStart(hudId);
+    edit3D.lightSet(hudEdit, {[k]: v});
+    rebuildItem(hudId); shownKey = ''; if (ptOn) stopPT();
+  };
+  hud.addEventListener('input', e => {
+    const k = e.target.dataset.k; if (!k) return;
+    e.target.nextElementSibling.textContent = e.target.value + (k === 'dim' ? ' %' : '°');
+    hudSet(k, +e.target.value);
+    if (k === 'dim') { const b = hud.querySelector('[data-pow]'); b.textContent = +e.target.value > 0 ? 'På' : 'Av'; b.classList.toggle('on', +e.target.value > 0); }
+  });
+  hud.addEventListener('change', () => { if (hudEdit) { edit3D.lightEnd(hudEdit); hudEdit = null; } });
+  hud.addEventListener('click', e => {
+    if (!e.target.closest('[data-pow]')) return;
+    const it = edit3D.item(hudId); if (!it) return;
+    const on = (it.dim ?? 100) > 0, v = on ? 0 : (it.dimWas || 100);
+    hudEdit = edit3D.lightStart(hudId); edit3D.lightSet(hudEdit, on ? {dim: 0, dimWas: it.dim ?? 100} : {dim: v});
+    edit3D.lightEnd(hudEdit); hudEdit = null; rebuildItem(hudId); shownKey = '';
+    const id = hudId; hudId = null; lightHud(id, e.clientX - 16, e.clientY - 16);
+  });
+  renderer.domElement.addEventListener('pointerleave', () => hideHud());
   renderer.domElement.addEventListener('pointermove', e => {
     if (!act && !ptOn) { pick(e); const hh = ray.intersectObjects(selG.children.filter(o => o.userData.side), false)[0]; showArrow(hh?.object); }
+    if (!act) {
+      const hit = ray.intersectObjects(itemsG.children, true).find(h => h.object.userData.id);
+      if (hit?.object.userData.lightId) lightHud(hit.object.userData.lightId, e.clientX, e.clientY); else if (hudId) hideHud();
+    }
     if (!act || (!act.move && !act.resize)) return;
     if (!act.moved && Math.hypot(e.clientX - act.x, e.clientY - act.y) < 4) return;
     act.moved = true;
@@ -1134,6 +1310,15 @@ export async function import3D() {
   window.K3D = {
     dispose() { cancelAnimationFrame(raf); renderer.dispose(); renderer.domElement.remove(); window.K3D = null; },
     sceneDirty() { dirty = true; },
+    /** A light's dimmer or direction changed elsewhere (the properties panel): redraw just that light. */
+    lightChanged(id) { if (!visible) return; rebuildItem(id); shownKey = ''; },
+    /** Where an item's light fittings are on the screen (client px), or null when it has none in view. */
+    screenOf(id) {
+      const g = itemGroup(id); if (!g) return null;
+      let m = null; g.traverse(o => { if (!m && o.isMesh && o.userData.lightId) m = o; }); if (!m) return null;
+      const v = m.getWorldPosition(new THREE.Vector3()).project(camera), r = renderer.domElement.getBoundingClientRect();
+      return Math.abs(v.x) > 1 || Math.abs(v.y) > 1 ? null : [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];
+    },
     closeAll() { openFronts.clear(); },
     show() { visible = true; document.body.classList.remove('pt'); resize(); dirty = true; },
     hide() { visible = false; if (ptOn) stopPT(); },
