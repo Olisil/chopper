@@ -308,11 +308,22 @@ export async function import3D() {
     const n = m === 'track' ? lightSpots(it, def) : (def.spots || 1);
     const xs = n > 1 ? Array.from({length: n}, (_, i) => -w / 2 + w * (i + 0.5) / n) : [0];
     if (m === 'recessed') {
+      // Ramen ligger i taket. Riktbara spotar har ett huvud som vrids i ramen: halvinfällda (semi)
+      // kommer ut ur taket när de lutas, de andra vrids inne i infällningen. Ljuset kommer ur huvudets öppning.
+      const down = new THREE.Vector3(0, -1, 0);
       for (const x of xs) {
-        const r = Math.min(w / n, d) / 2;
-        if (def.square) { tag(box(g, Math.min(w / n, d), 0.004, Math.min(w / n, d), body, x, ceil - 0.002, 0)); tag(box(g, r * 1.1, 0.002, r * 1.1, glow, x, ceil - 0.006, 0)); }
-        else { tag(cyl(g, r, 0.004, body, x, ceil - 0.002, 0, 0, 0, 28)); tag(cyl(g, r * 0.55, 0.002, glow, x, ceil - 0.006, 0, 0, 0, 20)); }
-        spot(x, ceil - 0.01, 0, lm / n);
+        const cell = Math.min(w / n, d), r = cell / 2;
+        if (def.square) tag(box(g, cell, 0.004, cell, body, x, ceil - 0.002, 0));
+        else tag(cyl(g, r, 0.004, body, x, ceil - 0.002, 0, 0, 0, 28));
+        if (!def.adj) { tag(cyl(g, r * 0.55, 0.002, glow, x, ceil - 0.006, 0, 0, 0, 20)); spot(x, ceil - 0.01, 0, lm / n); continue; }
+        const semi = !!def.semi, hr = r * (semi ? 0.92 : 0.62), len = semi ? Math.max(0.06, r * 2.4) : r * 0.9;
+        // vridpunkten: i takplanet för halvinfällda, en bit upp i infällningen för de andra
+        const pivot = new THREE.Vector3(x, semi ? ceil - 0.012 : ceil + len - 0.004, 0);
+        const head = new THREE.Group(); head.position.copy(pivot); head.quaternion.setFromUnitVectors(down, dir); g.add(head);
+        tag(cyl(head, hr, len, mat('lfh' + def.color, () => std(def.color, 0.4, 0.6)), 0, -len / 2, 0, 0, 0, 24));
+        tag(cyl(head, hr * 0.7, 0.002, glow, 0, -len - 0.0015, 0, 0, 0, 20));
+        const tip = pivot.clone().add(dir.clone().multiplyScalar(len + 0.004));
+        spot(tip.x, Math.min(tip.y, ceil - 0.006), tip.z, lm / n);
       }
     } else if (m === 'surface') {
       const r = w / 2, top = ceil;
