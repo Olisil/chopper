@@ -1321,6 +1321,8 @@ export async function import3D() {
   window.K3D = {
     dispose() { cancelAnimationFrame(raf); renderer.dispose(); renderer.domElement.remove(); window.K3D = null; },
     sceneDirty() { dirty = true; },
+    /** Only the sun moved (light study month, time, place or north): move it without rebuilding the kitchen. */
+    sunChanged() { if (!visible) { dirty = true; return; } buildLights(); if (pt && ptOn) { pt.updateLights?.(); pt.reset?.(); pt.pausePathTracing = false; } },
     /** A light's dimmer or direction changed elsewhere (the properties panel): redraw just that light. */
     lightChanged(id) { if (!visible) return; rebuildItem(id); shownKey = ''; },
     /** Where an item's light fittings are on the screen (client px), or null when it has none in view. */

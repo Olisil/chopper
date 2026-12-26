@@ -74,6 +74,7 @@ export const MARKUP = (services) => `
         <div class="v3bar">
           <div id="cams"></div>
           <div>
+            <label class="inl" title="Solen vid vald månad och klocktid, för köket ort och norrpil"><input type="checkbox" id="pt-sun"> Ljusstudie</label>
             <select id="pt-light" aria-label="Ljus"><option value="dag">Dagsljus</option><option value="mulet">Mulet</option><option value="kvall">Kväll, taklampor</option></select>
             <select id="pt-q" aria-label="Kvalitet"><option value="fast">Snabb</option><option value="normal" selected>Normal</option><option value="hog">Hög</option></select>
             <label title="Exponering" class="inl">Ljushet <input id="pt-exp" type="range" min="0.5" max="2" step="0.05" value="1"></label>

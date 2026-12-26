@@ -845,7 +845,9 @@ function drawSun() {
     beams.push({o, d, g0: [m[0] + L[0] * ds, m[1] + L[1] * ds], g1: [m[0] + L[0] * dh, m[1] + L[1] * dh]});
   }
   const n = beams.filter(x => x.o.kind === 'window').length, no = beams.length - n;
-  $('sun-read').textContent = !up ? `Solen är nere · ${pl.city || 'egen plats'}` : `Sol från ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° · ${n ? `in genom ${n} fönster${no ? ` och ${no} öppning${no > 1 ? 'ar' : ''}` : ''}` : (no ? `in genom ${no} öppning${no > 1 ? 'ar' : ''}` : 'inte in genom något fönster just nu')}`;
+  const l3 = mode === '3d' ? $('pt-light')?.value : 'dag';
+  if (l3 && l3 !== 'dag') { $('sun-read').textContent = 'Solen visas i 3D bara i Dagsljus'; }
+  else $('sun-read').textContent = !up ? `Solen är nere · ${pl.city || 'egen plats'}` : `Sol från ${compassWord(S.az)}, ${Math.round(S.alt / deg)}° · ${n ? `in genom ${n} fönster${no ? ` och ${no} öppning${no > 1 ? 'ar' : ''}` : ''}` : (no ? `in genom ${no} öppning${no > 1 ? 'ar' : ''}` : 'inte in genom något fönster just nu')}`;
   const poly = P => `<polygon points="${P.map(p => p.join(',')).join(' ')}"/>`;
   const floorClip = [r.kitchen, ...r.areas.filter(a => a.kind === 'floor' || a.kind === 'tile').map(a => a.poly)].map(poly).join('');
   // varje stråle: ljusast närmast öppningen, och borta längst bort
@@ -867,15 +869,26 @@ function drawSun() {
       <g filter="url(#sunsoft)" style="mix-blend-mode:multiply">${shapes('sw')}</g>
     </g>`;
 }
+// 3D-vyn flyttar bara solen när månad, klocka, ort eller norr ändras, utan att bygga om köket
+const sunMoved = () => { const K = window.K3D; if (!K) return; if (K.sunChanged) K.sunChanged(); else K.sceneDirty(); };
 function wireSunCompass() {
-  $('t-sun').addEventListener('change', e => { ui.sun.on = e.target.checked; renderSunPanel(); renderSun(); window.K3D?.sceneDirty(); });
+  const setStudy = on => {
+    ui.sun.on = on; $('t-sun').checked = on; const t3 = $('pt-sun'); if (t3) t3.checked = on;
+    renderSunPanel(); renderSun();
+    // solen syns bara i dagsljuset: slår man på ljusstudien i kvälls- eller mulet läge byts ljuset till dagsljus
+    if (on && $('pt-light') && $('pt-light').value !== 'dag') { $('pt-light').value = 'dag'; $('pt-light').dispatchEvent(new Event('change')); }
+    else sunMoved();
+  };
+  $('t-sun').addEventListener('change', e => setStudy(e.target.checked));
+  $('pt-sun')?.addEventListener('change', e => setStudy(e.target.checked));
+  $('pt-light')?.addEventListener('change', () => renderSun());
   const box = $('sunbar');
-  const setPlace = pl => { const before = snapshot(); P.room = {...P.room, place: pl}; commit(before); renderSunPanel(); renderSun(); };
+  const setPlace = pl => { const before = snapshot(); P.room = {...P.room, place: pl}; commit(before); renderSunPanel(); renderSun(); sunMoved(); };
   box.addEventListener('input', e => {
     if (e.target.id === 'sun-month') ui.sun.month = +e.target.value;
     else if (e.target.id === 'sun-time') ui.sun.minutes = +e.target.value;
     else return;
-    renderSun(); window.K3D?.sceneDirty();
+    renderSun(); sunMoved();
   });
   box.addEventListener('change', e => {
     const id = e.target.id, pl = placeOf();
@@ -2061,8 +2074,8 @@ export async function start(root, ctx) {
   if (!P) {
     try {
       const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null');
-      if (d && d.P && d.P.room && d.P.id && d.P.where === 'cloud' && !d.P.dirty && await openSaved(d.P.id, {variant: d.variant, quiet: true})) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } startMode = d.mode || '2d'; }
-      else if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; if (P.org) P.readOnly = !!orgOf(P.org) && !canEditIn(P.org); startMode = d.mode || '2d'; renderTop(); }
+      if (d && d.P && d.P.room && d.P.id && d.P.where === 'cloud' && !d.P.dirty && await openSaved(d.P.id, {variant: d.variant, quiet: true})) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; if ($('pt-sun')) $('pt-sun').checked = ui.sun.on; } startMode = d.mode || '2d'; }
+      else if (d && d.P && d.P.room) { if (d.sun) { Object.assign(ui.sun, d.sun); $('t-sun').checked = ui.sun.on; if ($('pt-sun')) $('pt-sun').checked = ui.sun.on; } openProject(d.P, d.variant); P.dirty = !!d.P.dirty; if (P.org) P.readOnly = !!orgOf(P.org) && !canEditIn(P.org); startMode = d.mode || '2d'; renderTop(); }
     } catch (e) { console.error('Utkastet gick inte att öppna', e); P = null; V = null; }
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
