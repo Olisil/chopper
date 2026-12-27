@@ -38,5 +38,6 @@ function devApi(): Plugin {
 export default defineConfig({
   plugins: [devApi()],
   define: { __APP_VERSION__: JSON.stringify(version) },
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  // Two pages: the planner, and Nassau VR (vr/), the menu for VR headsets.
+  build: { target: "es2022", chunkSizeWarningLimit: 1500, rollupOptions: { input: { main: "index.html", vr: "vr/index.html" } } },
 });

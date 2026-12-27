@@ -22,6 +22,7 @@ export const MARKUP = (services) => `
     <button class="z-btn z-btn-secondary z-btn-sm" id="print" title="Skriv ut eller spara som PDF (Ctrl+P)">Skriv ut</button>
     <button class="z-btn z-btn-secondary z-btn-sm" id="share">Dela</button>
     <button class="z-btn z-btn-primary z-btn-sm" id="save" title="Spara (Ctrl+S)">Spara</button>
+    <a class="z-chip" href="vr/" title="Nassau VR: dina kök och Viztus-visningar i ett VR-headset"><span class="z-chip-label">VR</span></a>
     ${services.services.chopper === 'admin' ? `<button class="z-chip z-admin-link" id="people" title="Vem som har tillgång till Chopper">${ICONS.people}<span class="z-chip-label">Personer</span></button>` : ''}
     ${themeButton()}
     <div id="user-btn" class="ch-user"></div>
@@ -75,6 +76,7 @@ export const MARKUP = (services) => `
           <div id="cams"></div>
           <div>
             <label class="inl" title="Solen vid vald månad och klocktid, för köket ort och norrpil"><input type="checkbox" id="pt-sun"> Ljusstudie</label>
+            <button type="button" class="z-tool" id="pt-vr" hidden title="Gå in i köket med ett VR-headset (till exempel Meta Quest)">VR</button>
             <select id="pt-light" aria-label="Ljus"><option value="dag">Dagsljus</option><option value="mulet">Mulet</option><option value="kvall">Kväll, taklampor</option></select>
             <select id="pt-q" aria-label="Kvalitet"><option value="fast">Snabb</option><option value="normal" selected>Normal</option><option value="hog">Hög</option></select>
             <label title="Exponering" class="inl">Ljushet <input id="pt-exp" type="range" min="0.5" max="2" step="0.05" value="1"></label>

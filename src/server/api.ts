@@ -86,6 +86,9 @@ async function readBody(request: Request): Promise<{ name: string; doc: string; 
   return { name, doc, org: typeof o.org === "string" && o.org ? o.org : null };
 }
 
+/** Largest variant picture, as base64 (about 90 kB of JPEG). */
+const MAX_THUMB = 120_000;
+
 export async function handleApi(request: Request, deps: Deps): Promise<Response | null> {
   const url = new URL(request.url);
   const m = url.pathname.match(/\/api\/(.+?)\/?$/);
@@ -216,6 +219,32 @@ export async function handleApi(request: Request, deps: Deps): Promise<Response 
       const t = now();
       await store.update(row.id, { name: v.name, doc: v.doc, updated: t });
       return send(200, { updated: t });
+    }
+    return fail(404, "Okänd adress");
+  }
+
+  // Small pictures of the variants (for the VR menu). Anyone who may see the kitchen may store one, since the
+  // picture is made from what they see; it is kept apart from the kitchen and never makes a backup.
+  if (parts[2] === "thumbs") {
+    if (parts.length === 3 && method === "GET") return send(200, { thumbs: await store.thumbs(row.id) });
+    const vid = parts[3] ?? "";
+    if (parts.length === 4 && /^[\w-]{1,40}$/.test(vid)) {
+      if (method === "GET") {
+        const t = await store.thumb(row.id, vid);
+        if (!t) return fail(404, "Bilden finns inte");
+        const bin = Uint8Array.from(atob(t.jpeg), (c) => c.charCodeAt(0));
+        return new Response(bin, { status: 200, headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=60" } });
+      }
+      if (method === "PUT") {
+        const b = (await request.json().catch(() => ({}))) as { jpeg?: unknown };
+        const m = typeof b.jpeg === "string" ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(b.jpeg) : null;
+        if (!m) return fail(400, "Bilden ska vara en JPEG");
+        if (m[1].length > MAX_THUMB) return fail(413, "Bilden är för stor");
+        const doc = JSON.parse(row.doc) as { variants?: { id?: string }[] };
+        if (!doc.variants?.some((v) => v.id === vid)) return fail(404, "Varianten finns inte");
+        await store.setThumb(row.id, vid, m[1], now());
+        return send(200, { ok: true });
+      }
     }
     return fail(404, "Okänd adress");
   }

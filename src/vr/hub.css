@@ -1,0 +1,17 @@
+/* Nassau VR, the page outside the headset: a short start, then the tours and kitchens as cards with pictures. */
+.vr-main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+.vr-crumb { font: 600 13px/1 Inter, system-ui, sans-serif; letter-spacing: .12em; color: var(--_theme---text-muted); border: 1px solid var(--_theme---border); border-radius: 999px; padding: 6px 10px; margin-left: 10px; }
+.vr-hero { display: grid; gap: 12px; justify-items: start; padding: 24px 0 12px; max-width: 640px; }
+.vr-hero .z-h1 { margin: 0; }
+.vr-go { font-size: 20px; padding: 16px 34px; border-radius: 999px; margin-top: 6px; }
+.vr-go:disabled { opacity: .45; cursor: not-allowed; }
+.vr-note { color: var(--_theme---text-muted); font-size: 14px; max-width: 560px; margin: 0; }
+.vr-h { margin: 36px 0 14px; }
+.vr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.vr-card { display: grid; gap: 4px; padding: 10px; border-radius: 14px; background: var(--_theme---surface-raised); border: 1px solid var(--_theme---border); color: inherit; text-decoration: none; transition: border-color .15s, transform .15s; }
+.vr-card:hover, .vr-card:focus-visible { border-color: var(--ch-orange); transform: translateY(-1px); }
+.vr-card b { font-weight: 600; font-size: 15px; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vr-card small { color: var(--_theme---text-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vr-pic { display: block; aspect-ratio: 16 / 10; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--_theme---border) 60%, transparent); }
+.vr-pic canvas { width: 100%; height: 100%; display: block; }
+.vr-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 50; }

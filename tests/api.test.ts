@@ -177,3 +177,19 @@ describe("company kitchens", () => {
     expect((await call("GET", "projects", "bo")).body.projects.map((p: any) => p.id)).toContain(mine);
   });
 });
+
+describe("variant pictures", () => {
+  it("stores a JPEG per variant for those who see the kitchen, and serves it back", async () => {
+    const id = (await call("POST", "projects", "anna", { name: "Med bild", doc })).body.id as string;
+    const jpeg = "data:image/jpeg;base64," + btoa("\xff\xd8\xff\xe0 picture");
+    expect((await call("PUT", `projects/${id}/thumbs/v1`, "anna", { jpeg })).status).toBe(200);
+    expect((await call("PUT", `projects/${id}/thumbs/nope`, "anna", { jpeg })).status).toBe(404);   // no such variant
+    expect((await call("PUT", `projects/${id}/thumbs/v1`, "anna", { jpeg: "data:image/png;base64,AAAA" })).status).toBe(400);
+    expect((await call("PUT", `projects/${id}/thumbs/v1`, "bo", { jpeg })).status).toBe(404);       // not his kitchen
+    const list = await call("GET", `projects/${id}/thumbs`, "anna");
+    expect(Object.keys(list.body.thumbs)).toEqual(["v1"]);
+    const res = (await handleApi(new Request(`https://www.nassau.se/chopper/api/projects/${id}/thumbs/v1`, { headers: { "x-user": "anna" } }), deps))!;
+    expect(res.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await res.arrayBuffer())[0]).toBe(0xff);
+  });
+});

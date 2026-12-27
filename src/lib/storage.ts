@@ -127,3 +127,19 @@ export interface Usage { first: number | null; last: number | null; last_web: nu
 export async function getUsage(): Promise<Record<string, Usage>> {
   return (await api<{ users: Record<string, Usage> }>("usage")).users;
 }
+
+/** When each variant's picture was made (variant id → time). */
+export async function getThumbs(id: string): Promise<Record<string, number>> {
+  return (await api<{ thumbs: Record<string, number> }>(`projects/${encodeURIComponent(id)}/thumbs`)).thumbs;
+}
+/** Stores a small JPEG of a variant (a data: URL). */
+export async function putThumb(id: string, variant: string, jpeg: string) {
+  await api(`projects/${encodeURIComponent(id)}/thumbs/${encodeURIComponent(variant)}`, { method: "PUT", body: JSON.stringify({ jpeg }) });
+}
+/** A variant's picture as a blob, or null if none is made yet. */
+export async function thumbBlob(id: string, variant: string): Promise<Blob | null> {
+  const t = await sessionToken();
+  if (!t) return null;
+  const r = await fetch(`${BASE}api/projects/${encodeURIComponent(id)}/thumbs/${encodeURIComponent(variant)}`, { headers: { authorization: `Bearer ${t}` } });
+  return r.ok && (r.headers.get("content-type") || "").startsWith("image/") ? r.blob() : null;
+}

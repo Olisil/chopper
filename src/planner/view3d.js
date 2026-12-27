@@ -8,7 +8,9 @@ import { resolveFront, handleOf, worktopOf, lightSpots } from './fronts.js';
 import { HANDLE_LOOK } from './assortment.js';
 import polygonClipping from 'polygon-clipping';
 import { R, pointInPoly } from './room.js';
-import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf } from './core.js';
+import { rad, defOf, W, D, H, Z0, kindOf, axes, toWorld, rayDist, radiiOf, footprint } from './core.js';
+import { kitchenVR } from '../vr/kitchen.js';
+import { vrSupported } from '../vr/kit.js';
 import { V, $, toast, selectItem, sunState, selId, selList, edit3D, arrowCursor } from './app.js';
 
 export async function import3D() {
@@ -286,11 +288,12 @@ export async function import3D() {
   // ljuslister som ytljus. Ljusstyrkan följer lumen och dimmern; lutning och riktning följer lampans inställning.
   const LUX = 0.0025;          // lumen → scenens ljusenheter (solen är 4,2)
   const MAX_SOURCES = 28;      // fler ljuskällor än så ritas bara som armaturer
-  let sources = 0, shadowed = 0;
+  let sources = 0, shadowed = 0, vrMode = false; // i VR: färre ljuskällor och skuggor, så att headsetet hinner med
   // ljusets färg efter färgtemperaturen (dämpad så att vitbalansen i bilden blir rimlig)
   const kelvin = k => k <= 2200 ? '#ffc58a' : k <= 2700 ? '#ffd2a0' : k <= 3000 ? '#ffdcb2' : k <= 3500 ? '#ffe6c8' : '#fff0dc';
   function lightFixture(g, it, def, w, d, h) {
     const m = def.mount, ceil = R.room.height * M, dim = Math.max(0, Math.min(100, it.dim ?? 100)) / 100;
+    g.userData.builtDim = dim;
     const body = mat('lf' + def.color, () => std(def.color, 0.45, /#1|#2/.test(def.color) ? 0.3 : 0.6));
     const glow = mat('lg' + def.cct + ':' + Math.round(dim * 20), () => new THREE.MeshBasicMaterial({color: new THREE.Color(kelvin(def.cct)).multiplyScalar(0.25 + 0.75 * dim)}));
     const tilt = rad(Math.min(def.adj || 0, it.tilt ?? 0)), aim = rad(it.aim ?? 0);
@@ -298,7 +301,7 @@ export async function import3D() {
     const lm = (def.lm || 400) * dim, half = rad((def.beam || 36) / 2);
     const tag = o => { o.userData.lightId = it.id; o.castShadow = false; return o; };
     const spot = (x, y, z, lumens, dv = dir) => {
-      if (lumens <= 0 || sources >= MAX_SOURCES) return;
+      if (lumens <= 0 || sources >= (vrMode ? 14 : MAX_SOURCES)) return;
       sources++;
       // Spridningsvinkeln i databladen är vinkeln där ljuset fallit till hälften (FWHM). three.js tonar ut
       // mellan angle·(1-penumbra) och angle, så hälften nås vid angle·(1-penumbra/2): med penumbra 0,5
@@ -307,7 +310,7 @@ export async function import3D() {
       const cd = lumens / (2 * Math.PI * (1 - Math.cos(Math.min(1.45, half * 1.12)))) * LUX;
       const L = new THREE.SpotLight(kelvin(def.cct), cd, 0, cone, P, 2);
       L.position.set(x, y, z); L.target.position.set(x + dv.x, y + dv.y, z + dv.z);
-      if (shadowed < 6) { shadowed++; L.castShadow = true; L.shadow.mapSize.set(512, 512); L.shadow.bias = -0.0006; L.shadow.camera.near = 0.05; }
+      if (shadowed < (vrMode ? 2 : 6)) { shadowed++; L.castShadow = true; L.shadow.mapSize.set(512, 512); L.shadow.bias = -0.0006; L.shadow.camera.near = 0.05; }
       g.add(L, L.target);
     };
     const n = m === 'track' ? lightSpots(it, def) : (def.spots || 1);
@@ -647,9 +650,23 @@ export async function import3D() {
         glassDoor(g, it, 0, 0.02 + (h - 0.02) / 2, w - 0.01, h - 0.03, d / 2 - 0.04, 'r');
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) cyl(g, 0.015, 0.02, M_.blackmetal(), sx * (w / 2 - 0.05), 0.01, sz * (d / 2 - 0.06), 0, 0, 10);
       } else if (f === 'freefridge') {
-        box(g, w - 0.01, h, d, M_.steel(), 0, h / 2, 0);
-        box(g, w - 0.012, 0.004, 0.004, M_.darksteel(), 0, 0.72, d / 2 + 0.001);
-        cyl(g, 0.008, 0.5, M_.darksteel(), w / 2 - 0.06, 1.25, d / 2 + 0.03, 0, 0, 12); cyl(g, 0.008, 0.35, M_.darksteel(), w / 2 - 0.06, 0.45, d / 2 + 0.03, 0, 0, 12);
+        // fristående kyl och frys: skåpet, en ljus insida med hyllor, och två dörrar som går att öppna
+        const dd = 0.05, zf = d / 2 - dd, inM = mat('fridgeIn', () => std('#f1f1ee', 0.35));
+        box(g, w - 0.01, h, d - dd, M_.steel(), 0, h / 2, -dd / 2);
+        box(g, w - 0.05, h - 0.08, 0.006, inM, 0, h / 2, zf + 0.004);
+        for (const y of [0.34, 0.95, 1.25, 1.55]) if (y < h - 0.1) box(g, w - 0.06, 0.008, 0.05, mat('fridgeShelf', () => std('#dfe6e8', 0.15)), 0, y, zf - 0.02);
+        // smal: frys nertill och kyl upptill, en dörr var; bred (dubbeldörr): två höga dörrar sida vid sida
+        const doorsF = w > 0.8
+          ? [{x0: -w / 2, ww: w / 2, hinge: 'l', y0: 0.02, hh: h - 0.03, hl: 0.8}, {x0: 0, ww: w / 2, hinge: 'r', y0: 0.02, hh: h - 0.03, hl: 0.8}]
+          : [{x0: -w / 2, ww: w, hinge: hingeOf(it, 'l'), y0: 0.02, hh: 0.69, hl: 0.35}, {x0: -w / 2, ww: w, hinge: hingeOf(it, 'l'), y0: 0.73, hh: h - 0.74, hl: 0.5}];
+        for (const q of doorsF) {
+          const h0 = q.hinge === 'l' ? q.x0 + 0.005 : q.x0 + q.ww - 0.005, cx = q.x0 + q.ww / 2 - h0;
+          const hx = (q.hinge === 'l' ? q.x0 + q.ww - 0.05 : q.x0 + 0.05) - h0;
+          const p = frontPivot(g, 'door', q.hinge, [h0, 0, zf]);
+          box(p, q.ww - 0.014, q.hh, dd - 0.004, M_.steel(), cx, q.y0 + q.hh / 2, (dd - 0.004) / 2);
+          const hy = q.hh > 1.2 ? q.y0 + q.hh / 2 + 0.1 : q.y0 < 0.1 ? q.y0 + q.hh - q.hl / 2 - 0.08 : q.y0 + q.hl / 2 + 0.08;
+          cyl(p, 0.008, q.hl, M_.darksteel(), hx, hy, dd + 0.025, 0, 0, 12);
+        }
       } else {
         box(g, w, 0.1, d - 0.07, M_.plinth(), 0, 0.05, -0.035);
         carcass(g, w - 0.002, h - 0.1, d - 0.02, 0.1 + (h - 0.1) / 2, -0.01, ['wineglass', 'winedoor'].includes(f) ? 0 : 4);
@@ -992,7 +1009,7 @@ export async function import3D() {
     // utanför köket och solen lyser igenom dem
     const [kx, ky, kw, kh] = R.room.bounds || kitchenBox(), CX = (kx + kw / 2) * M, CZ = (ky + kh / 2) * M, ext = Math.max(kw, kh) * M / 2 + 1.5;
     sun.position.set(CX - 3, 6, CZ + 8); sun.target.position.set(CX, 0, CZ); sun.castShadow = true;
-    const ms = ext > 7 ? 4096 : 2048;
+    const ms = vrMode ? 2048 : ext > 7 ? 4096 : 2048;
     sun.shadow.mapSize.set(ms, ms); Object.assign(sun.shadow.camera, {left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 40}); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
     // Med "Sol och skugga" på står solen där den står vid vald månad och klocktid.
     const S = sunState();
@@ -1046,6 +1063,7 @@ export async function import3D() {
   let curView = 'over';
   function goView(k) {
     if (!VIEWS[k]) k = 'over';
+    if (vr?.active()) { curView = k; return; }
     curView = k; const v = VIEWS[k];
     camera.position.set(...v.pos); controls.target.set(...v.tgt); controls.update();
     ceiling.visible = v.ceil; markPT();
@@ -1061,7 +1079,7 @@ export async function import3D() {
   $('cams').addEventListener('click', e => { const b = e.target.closest('[data-cam]'); if (b) goView(b.dataset.cam); });
 
   // ----- loop -----
-  let visible = false, dirty = true, raf = 0, ptOn = false, pt = null, ptDirty = true;
+  let visible = false, dirty = true, raf = 0, ptOn = false, pt = null, ptDirty = true, vr = null, shadowsDirty = false;
   function resize() {
     const r = host.getBoundingClientRect(); if (!r.width) return;
     renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
@@ -1108,10 +1126,18 @@ export async function import3D() {
     }
   }
 
-  function loop() {
-    raf = requestAnimationFrame(loop);
-    if (!visible) return;
-    if (dirty) { rebuild(); if (ptOn) stopPT(); }
+  let lastT = 0;
+  function loop(t = performance.now()) {
+    const dt = Math.min(0.1, Math.max(0, (t - (lastT || t)) / 1000)); lastT = t;
+    const inVR = vr.active();
+    if (!visible && !inVR) return;
+    if (dirty) { rebuild(); if (ptOn) stopPT(); if (inVR) renderer.shadowMap.needsUpdate = true; else queueThumb(); }
+    if (inVR) {
+      vr.frame(dt);
+      if (animateFronts() || shadowsDirty) { renderer.shadowMap.needsUpdate = true; shadowsDirty = false; }
+      renderer.render(scene, camera);
+      return;
+    }
     controls.update();
     animateFronts(); updateSelection();
     if (ptOn && pt) {
@@ -1186,12 +1212,15 @@ export async function import3D() {
   const hdlMat = new THREE.MeshBasicMaterial({color: '#1f5fa8', depthTest: false, transparent: true, opacity: 0.95});
   const hdlGeo = new THREE.SphereGeometry(0.028, 20, 14);
   function animateFronts() {
+    let moving = false;
     for (const p of fronts) {
       const want = openFronts.has(p.userData.front.key) ? 1 : 0, t = p.userData.t;
       if (Math.abs(want - t) < 0.001) continue;
+      moving = true;
       p.userData.t = t + Math.sign(want - t) * Math.min(Math.abs(want - t), 0.08);
       poseFront(p);
     }
+    return moving;
   }
   function itemGroup(id) { return itemsG.children.find(o => o.userData.id === id && o.isGroup); }
   function updateSelection() {
@@ -1339,8 +1368,155 @@ export async function import3D() {
     selectItem(hit.object.userData.id);
   });
 
+  // ----- VR -----
+  // Var man kan gå (meter): inne i köket, eller på hela våningen när den är inritad; inte genom väggar
+  // och inte in i skåp och öar som står på golvet (överskåp, lampor och sånt på bänken går man under).
+  let walkCache = null;
+  function blockers() {
+    if (walkCache?.items === V.items && walkCache.room === R.room) return walkCache.list;
+    const list = V.items.filter(it => { const k = kindOf(it); return Z0(it) < 100 && H(it) > 20 && !['light', 'tap', 'sink', 'hob'].includes(k); }).map(it => footprint(it, -12));
+    walkCache = {items: V.items, room: R.room, list};
+    return list;
+  }
+  function walkable(x, z) {
+    const px = x / M, pz = z / M, r = 14;
+    const b = R.room.bounds;
+    if (b) { if (px < b[0] + 10 || pz < b[1] + 10 || px > b[0] + b[2] - 10 || pz > b[1] + b[3] - 10) return false; }
+    else if (!pointInPoly([px, pz], R.room.kitchen)) return false;
+    for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) for (const w of R.room.walls) if (pointInPoly([px + dx, pz + dz], w)) return false;
+    for (const f of blockers()) if (pointInPoly([px, pz], f)) return false;
+    return true;
+  }
+  // Var man står när VR börjar: som om man just kommit in genom köksdörren (eller mitt i köket om det
+  // saknas en öppning), på en plats med fritt runt omkring, vänd mot köksmitten.
+  function startPose() {
+    const [x, y, w, h] = kitchenBox(), cx = (x + w / 2) * M, cz = (y + h / 2) * M;
+    const face = (px, pz) => ({x: px, z: pz, yaw: Math.atan2(-(cx - px), -(cz - pz))});
+    const ref = VIEWS.o0 ? [VIEWS.o0.pos[0], VIEWS.o0.pos[2]] : [cx, cz];
+    const roomy = (px, pz) => [0, 1, 2, 3, 4, 5, 6, 7].every(i => walkable(px + Math.cos(i * Math.PI / 4) * 0.45, pz + Math.sin(i * Math.PI / 4) * 0.45));
+    let best = null;
+    for (let gx = x + 20; gx < x + w - 20; gx += 10) for (let gz = y + 20; gz < y + h - 20; gz += 10) {
+      const px = gx * M, pz = gz * M;
+      if (!walkable(px, pz)) continue;
+      const sc = Math.hypot(px - ref[0], pz - ref[1]) + (roomy(px, pz) ? 0 : 5);
+      if (!best || sc < best.s) best = {s: sc, x: px, z: pz};
+    }
+    return best ? face(best.x, best.z) : face(cx, cz);
+  }
+  const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  // vad en hand pekar på: en lucka eller låda, en lampa, eller bara en yta (väggar och golv, för att rikta lampor)
+  function vrPick(ray, skipLamp) {
+    const hits = ray.intersectObjects([itemsG, roomG], true);
+    for (const h of hits) {
+      if (!shown(h.object) || h.object.userData.shadowOnly) continue;
+      let o = h.object, lamp = null, front = null;
+      for (let q = o; q && q !== itemsG && q !== roomG; q = q.parent) { if (q.userData.lightId) lamp = q.userData.lightId; if (!front && q.userData.front) front = q; }
+      if (skipLamp && lamp === skipLamp) continue;
+      return {point: h.point, front, lamp};
+    }
+    return null;
+  }
+  // Lampor i VR: tänds, släcks och dimras direkt på ljuskällorna (utan att bygga om, vilket hackar i
+  // headsetet), riktas genom att lampan byggs om några gånger i sekunden. Ändringarna prövas bara; de
+  // sparas först när man väljer det i menyn, annars återställs de när man lämnar VR.
+  const lampState = new Map();
+  let lampBefore = null;
+  const lampOf = id => { let st = lampState.get(id); if (!st) { const it = edit3D.item(id); if (!it) return null; st = {h: edit3D.lightStart(id), orig: {dim: it.dim, tilt: it.tilt, aim: it.aim}, lastOn: 100}; lampBefore ??= st.h.before; lampState.set(id, st); } return st; };
+  function liveDim(id) {
+    const g = itemGroup(id), it = edit3D.item(id); if (!g || !it) return;
+    const want = Math.max(0, Math.min(100, it.dim ?? 100)) / 100, built = g.userData.builtDim ?? 1;
+    if (want > 0 && !built) { rebuildItem(id); shadowsDirty = true; return; }
+    g.traverse(o => {
+      if (o.isLight) { o.userData.base ??= o.intensity / Math.max(built, 1e-3); o.intensity = o.userData.base * want; }
+      else if (o.isMesh && o.userData.lightId && o.material?.isMeshBasicMaterial) o.visible = want > 0;
+    });
+    shadowsDirty = true;
+  }
+  const vrLamps = {
+    toggle(id) {
+      const st = lampOf(id); if (!st) return;
+      const cur = edit3D.item(id).dim ?? 100;
+      if (cur > 0) st.lastOn = cur;
+      edit3D.lightSet(st.h, {dim: cur > 0 ? 0 : (st.lastOn || 100)}); liveDim(id);
+    },
+    dim(id, delta) {
+      const st = lampOf(id); if (!st) return;
+      const it = edit3D.item(id), cur = it.dim ?? 100, nd = Math.round(Math.max(5, Math.min(100, cur + delta)));
+      if (nd !== cur) { edit3D.lightSet(st.h, {dim: nd}); liveDim(id); }
+    },
+    aimAt(id, point) {
+      const it = edit3D.item(id), def = it && defOf(it), g = itemGroup(id); if (!def?.adj || !g) return false;
+      const st = lampOf(id);
+      const local = g.worldToLocal(point.clone()), o = new THREE.Vector3(0, (Z0(it) + (def.mount === 'pendant' ? 0 : 0)) * M, 0), dv = local.sub(o);
+      if (dv.lengthSq() < 1e-4) return false; dv.normalize();
+      const tilt = Math.round(Math.min(def.adj, Math.acos(Math.max(-1, Math.min(1, -dv.y))) * 180 / Math.PI));
+      const aim = tilt < 1 ? (it.aim ?? 0) : Math.round(((Math.atan2(dv.x, dv.z) * 180 / Math.PI) % 360 + 360) % 360);
+      if (tilt === (it.tilt ?? 0) && aim === (it.aim ?? 0)) return true;
+      edit3D.lightSet(st.h, {tilt, aim}); rebuildItem(id); shadowsDirty = true;
+      return true;
+    },
+    release(id) { rebuildItem(id); shadowsDirty = true; },
+    revert() {
+      for (const [id, st] of lampState) { edit3D.lightSet(st.h, st.orig); rebuildItem(id); }
+      lampState.clear(); lampBefore = null; shadowsDirty = true;
+    },
+    save() { if (lampBefore) edit3D.vrSave(lampBefore); lampState.clear(); lampBefore = null; },
+  };
+  const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const fire = (el, type) => el && el.dispatchEvent(new Event(type, {bubbles: true}));
+  vr = kitchenVR({
+    renderer, scene, camera,
+    back: edit3D.vrBack?.() || null,
+    info: () => edit3D.vrInfo(),
+    walkable, startPose, pick: vrPick,
+    toggleFront(p) { const k = p.userData.front.key; if (openFronts.has(k)) openFronts.delete(k); else openFronts.add(k); },
+    openAll(on) { if (on) for (const p of fronts) openFronts.add(p.userData.front.key); else openFronts.clear(); },
+    lamps: vrLamps,
+    lightMode: () => lightMode,
+    setLightMode(m) { const el = $('pt-light'); if (el) { el.value = m; fire(el, 'change'); } shadowsDirty = true; vr.redrawMenu(); },
+    study() { const S = sunState(); const t = +($('sun-time')?.value || 840); return {on: !!S.on, label: hhmm(t)}; },
+    setStudy(on) { const el = $('pt-sun'); if (el) { el.checked = on; fire(el, 'change'); } shadowsDirty = true; },
+    stepTime(d) { const el = $('sun-time'); if (!el) return; el.value = Math.max(+el.min, Math.min(+el.max, +el.value + d)); fire(el, 'input'); shadowsDirty = true; },
+    onStart() {
+      if (ptOn) stopPT();
+      vrMode = true; dirty = true; visible = true;
+      renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+      ceiling.visible = true; selG.visible = false; arrow3.visible = false; hideHud(true);
+      document.body.classList.add('in-vr');
+    },
+    onEnd() {
+      vrMode = false; dirty = true; renderer.shadowMap.autoUpdate = true; selG.visible = true;
+      document.body.classList.remove('in-vr');
+      resize(); goView(curView);
+    },
+  });
+
+  // En liten bild av varianten (översikten) till VR-menyn, en stund efter att köket ritats om
+  let thumbTimer = 0;
+  function queueThumb() {
+    clearTimeout(thumbTimer);
+    thumbTimer = setTimeout(() => {
+      if (!visible || ptOn || vr.active() || dirty || !edit3D.saveThumb || !VIEWS.over) return;
+      const keep = {pos: camera.position.clone(), tgt: controls.target.clone(), ceil: ceiling.visible, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), sel: selG.visible, arrow: arrow3.visible, aspect: camera.aspect};
+      const v = VIEWS.over; camera.position.set(...v.pos); camera.lookAt(...v.tgt); ceiling.visible = false; selG.visible = false; arrow3.visible = false;
+      renderer.setPixelRatio(1); renderer.setSize(480, 300, false); camera.aspect = 480 / 300; camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      const url = renderer.domElement.toDataURL('image/jpeg', 0.8);
+      camera.position.copy(keep.pos); controls.target.copy(keep.tgt); controls.update(); ceiling.visible = keep.ceil; selG.visible = keep.sel; arrow3.visible = keep.arrow;
+      renderer.setPixelRatio(keep.pr); renderer.setSize(keep.size.x, keep.size.y, false); camera.aspect = keep.aspect; camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      edit3D.saveThumb(url);
+    }, 2500);
+  }
+  if (import.meta.env?.DEV) window.__vr = {walkable, startPose, pick: vrPick, lamps: vrLamps, kit: vr, ray: () => ray, openFronts, fronts, render: () => renderer.render(scene, camera), itemGroup};
+  vrSupported().then(ok => { const b = $('pt-vr'); if (b) b.hidden = !ok; });
+  $('pt-vr')?.addEventListener('click', () => vr.enter().catch(e => toast('VR kunde inte starta: ' + e.message)));
+
   window.K3D = {
-    dispose() { cancelAnimationFrame(raf); renderer.dispose(); renderer.domElement.remove(); window.K3D = null; },
+    /** VR: start (needs a tap unless granted), or start by itself when arriving from the VR menu. */
+    enterVR: () => vr.enter(),
+    autoVR: () => vr.auto(),
+    dispose() { renderer.setAnimationLoop(null); renderer.dispose(); renderer.domElement.remove(); window.K3D = null; },
     sceneDirty() { dirty = true; },
     /** Only the sun moved (light study month, time, place or north): move it without rebuilding the kitchen. */
     sunChanged() { if (!visible) { dirty = true; return; } if (ptOn) { stopPT(); startPT(); } else buildLights(); },
@@ -1374,6 +1550,6 @@ export async function import3D() {
     },
   };
   rebuild();
-  K3D.show(); loop();
+  K3D.show(); renderer.setAnimationLoop(loop);
   $('v3-status').textContent = '';
 }

@@ -144,7 +144,23 @@ export const edit3D = {
   lightSet(d, patch) { const it = getItem(d.id); if (!it) return; Object.assign(it, patch); d.moved = true; renderItems(); if (sel === d.id) renderProps(); },
   lightEnd(d) { if (d.moved) commit(d.before); },
   item: id => getItem(id),
+  // VR: lamporna som prövats i headsetet blir ett steg att ångra och sparas direkt (bara egna och Pro-kök med id)
+  vrSave(before) { commit(before); if (P?.id && !P.readOnly) save(); },
+  // bilden av varianten (för VR-menyn): sparas när den har ändrats, för sparade kök
+  saveThumb(url) {
+    if (!P?.id || P.where !== 'cloud' || !V?.id) return;
+    const key = P.id + '/' + V.id, h = url.length + ':' + url.slice(-64);
+    if (thumbSent[key] === h) return;
+    thumbSent[key] = h;
+    store.putThumb(P.id, V.id, url).catch(() => { delete thumbSent[key]; });
+  },
+  vrInfo: () => ({name: P?.name || 'Kök', variant: V?.name || '', canSave: !!(P?.id && !P.readOnly)}),
+  /** Where "Tillbaka till VR-menyn" goes: the Nassau VR menu when the kitchen was opened from it. */
+  vrBack: () => (VR_FROM ? new URL('vr/', location.href.split('?')[0]).href : null),
 };
+// Öppnat från VR-menyn (?vr=1): köket visas i 3D och går in i VR direkt om headsetet tillåter det.
+const VR_FROM = new URLSearchParams(location.search).get('vr') === '1';
+const thumbSent = {};
 
 function refresh(full) {
   checks = runChecks(V);
@@ -1972,6 +1988,16 @@ let toastT;
 export function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 
 // ---------- Vyer ----------
+// Från VR-menyn: fortsätt i VR utan tryck om webbläsaren tillåter det, annars en stor knapp.
+async function vrArrive() {
+  if (await window.K3D?.autoVR?.()) return;
+  const o = document.createElement('div'); o.className = 'vr-arrive';
+  o.innerHTML = `<div class="z-card"><h2 class="z-h2">${esc(P?.name || 'Köket')}</h2><p class="muted">${esc(V?.name || '')}</p><button class="z-btn z-btn-primary" type="button">Gå in i VR</button><button class="z-btn z-btn-secondary" type="button" data-x>Visa på skärmen</button></div>`;
+  $('view3d').appendChild(o);
+  o.querySelector('.z-btn-primary').addEventListener('click', async () => { try { await window.K3D.enterVR(); o.remove(); } catch (e) { toast('VR kunde inte starta: ' + e.message); } });
+  o.querySelector('[data-x]').addEventListener('click', () => o.remove());
+  window.addEventListener('xrgranted', () => { window.K3D?.autoVR?.().then(ok => ok && o.remove()); }, {once: true});
+}
 async function setMode(m) {
   mode = m;
   if (m !== '2d' && ui.measure) setMeasure(false);
@@ -2086,7 +2112,7 @@ export async function start(root, ctx) {
     let draftDirty = null;
     try { const d = JSON.parse(localStorage.getItem('chopper.draft') || 'null'); if (d?.P?.dirty && d.P.id !== linkK) draftDirty = d.P.name || 'ett kök'; } catch (e) {}
     if (draftDirty) setTimeout(() => toast(`Du har osparade ändringar i ${draftDirty}. Spara eller släng dem, och öppna länken igen.`), 400);
-    else if (await openSaved(linkK, {variant: linkV})) startMode = '2d';
+    else if (await openSaved(linkK, {variant: linkV})) startMode = VR_FROM ? '3d' : '2d';
     history.replaceState(null, '', location.pathname);
   }
   if (token) {
@@ -2106,7 +2132,8 @@ export async function start(root, ctx) {
     } catch (e) { console.error('Utkastet gick inte att öppna', e); P = null; V = null; }
   }
   if (!P) { const p = newProject('rect'); openProject({...p, where: null}); P.dirty = true; renderTop(); startMode = 'room'; }
-  setMode(startMode);
+  await setMode(startMode);
+  if (VR_FROM && startMode === '3d') vrArrive();
   addEventListener('focus', checkRemote);
   document.addEventListener('visibilitychange', checkRemote);
   setInterval(checkRemote, 8000);

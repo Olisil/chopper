@@ -59,6 +59,11 @@ export interface Store {
   remove(id: string): Promise<boolean>;
   /** Moves a kitchen and its backups to another scope (a company, or a person's own). */
   move(id: string, to: Scope): Promise<void>;
+  /** A small picture of a variant (JPEG as base64), made by the app from its 3D view. */
+  setThumb(project: string, variant: string, jpeg: string, now: number): Promise<void>;
+  /** When each variant's picture was made, by variant id. */
+  thumbs(project: string): Promise<Record<string, number>>;
+  thumb(project: string, variant: string): Promise<{ jpeg: string; updated: number } | null>;
 }
 
 /* Minimal D1 types (the binding Webflow Cloud provides as env.DB). */
@@ -76,7 +81,8 @@ export interface D1 {
 const SCHEMA =
   "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, share TEXT UNIQUE, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner, updated DESC); " +
   "CREATE TABLE IF NOT EXISTS versions (id TEXT PRIMARY KEY, project TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, saved INTEGER NOT NULL, reason TEXT NOT NULL); CREATE INDEX IF NOT EXISTS versions_project ON versions (project, saved DESC); CREATE INDEX IF NOT EXISTS versions_owner ON versions (owner, reason, saved DESC); " +
-  "CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, via TEXT NOT NULL DEFAULT 'web', last_web INTEGER, last_mcp INTEGER);";
+  "CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, via TEXT NOT NULL DEFAULT 'web', last_web INTEGER, last_mcp INTEGER); " +
+  "CREATE TABLE IF NOT EXISTS thumbs (project TEXT NOT NULL, variant TEXT NOT NULL, jpeg TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (project, variant));";
 
 export function d1Store(db: D1): Store {
   // The migration creates the table on deploy; this is a safety net if it has not run.
@@ -161,7 +167,21 @@ export function d1Store(db: D1): Store {
     async remove(id) {
       await init();
       const r = await db.prepare("DELETE FROM projects WHERE id = ?").bind(id).run();
+      await db.prepare("DELETE FROM thumbs WHERE project = ?").bind(id).run().catch(() => null);
       return r.meta.changes > 0;
+    },
+    async setThumb(project, variant, jpeg, now) {
+      await init();
+      await db.prepare("INSERT INTO thumbs (project, variant, jpeg, updated) VALUES (?, ?, ?, ?) ON CONFLICT (project, variant) DO UPDATE SET jpeg = excluded.jpeg, updated = excluded.updated").bind(project, variant, jpeg, now).run();
+    },
+    async thumbs(project) {
+      await init();
+      const r = await db.prepare("SELECT variant, updated FROM thumbs WHERE project = ?").bind(project).all<{ variant: string; updated: number }>();
+      return Object.fromEntries(r.results.map((x) => [x.variant, x.updated]));
+    },
+    async thumb(project, variant) {
+      await init();
+      return db.prepare("SELECT jpeg, updated FROM thumbs WHERE project = ? AND variant = ?").bind(project, variant).first<{ jpeg: string; updated: number }>();
     },
     async move(id, to) {
       await init();
@@ -177,6 +197,7 @@ export function memoryStore(): Store {
   const meta = ({ doc, owner: _o, org: _g, ...m }: Version): VersionMeta => ({ ...m, size: doc.length });
   const inScope = (x: { owner: string; org: string | null }, s: Scope) => (s.org ? x.org === s.org : x.owner === s.owner && !x.org);
   const seen = new Map<string, { first: number; last: number; last_web: number | null; last_mcp: number | null }>();
+  const thumbs = new Map<string, { jpeg: string; updated: number }>();
   return {
     async touch(user, now, via) {
       const s = seen.get(user) ?? { first: now, last: now, last_web: null, last_mcp: null };
@@ -233,7 +254,19 @@ export function memoryStore(): Store {
       return true;
     },
     async remove(id) {
+      for (const k of [...thumbs.keys()]) if (k.startsWith(id + "/")) thumbs.delete(k);
       return rows.delete(id);
+    },
+    async setThumb(project, variant, jpeg, now) {
+      thumbs.set(`${project}/${variant}`, { jpeg, updated: now });
+    },
+    async thumbs(project) {
+      const out: Record<string, number> = {};
+      for (const [k, t] of thumbs) if (k.startsWith(project + "/")) out[k.slice(project.length + 1)] = t.updated;
+      return out;
+    },
+    async thumb(project, variant) {
+      return thumbs.get(`${project}/${variant}`) ?? null;
     },
     async move(id, to) {
       const r = rows.get(id);

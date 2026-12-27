@@ -549,3 +549,8 @@ h4.sub { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-
 .rotrow { display: flex; gap: 6px; align-items: center; }
 .rotrow input { flex: 1; min-width: 0; }
 .rotrow .z-tool { flex: none; padding: 0 8px; }
+
+/* Från VR-menyn: en stor knapp för att gå in i VR (om headsetet inte släpper in direkt) */
+.vr-arrive { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); z-index: 6; }
+.vr-arrive .z-card { display: grid; gap: 12px; padding: 28px 32px; min-width: 280px; text-align: center; }
+.vr-arrive .z-btn-primary { font-size: 18px; padding: 14px 28px; }

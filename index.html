@@ -25,6 +25,10 @@
         if (mq && mq.addEventListener) mq.addEventListener('change', function (e) { if (!s()) a(e.matches ? 'dark' : 'light'); });
       })();
     </script>
+    <script>
+      // Kommer man från en annan VR-sida (VR-menyn) med headsetet på får sidan fortsätta i VR utan tryck.
+      if (navigator.xr && navigator.xr.addEventListener) navigator.xr.addEventListener('sessiongranted', function () { window.__xrGranted = true; window.dispatchEvent(new Event('xrgranted')); });
+    </script>
   </head>
   <body>
     <div id="root"></div>
